@@ -42,10 +42,15 @@ Move WASD / run Shift / jump Space / look mouse or arrows
 Draw or stow E / pulse click or F / focus right mouse or Z
 Invite I / copy invite C / use a mint lift Q
 Menu P or Esc. In multiplayer, the menu does not pause other players.
-Touch: left pad to move, drag the view to look, right buttons for actions.
+Touch: push the left pad farther to sprint. Swipe the view to look.
+Tap the gold button for one pulse or hold and drag it to aim and repeat
+while moving. Release anywhere to stop. The arrow button jumps.
 
-In solo and Co-op, tag all ten floating bots. Tagging any of the 16
-pigeons makes it fly a circuit and land again; these count separately.
+In solo and Co-op, tag any 10 of the 16 floating bots. The park has 10
+and the four streets have 6 more. Pigeons fly and land when tagged but
+do not count toward the goal. Gold dots on the radar are untagged bots.
+Cross the mint chevrons for a 3.2-second speed boost. Race over skate
+banks, jump striped hurdles or weave around them on the street loop.
 The six mint lift arches open into furnished, imaginary apartments above
 Sky Court. Use Q at any lift to return to its corresponding park entrance.
 Free walk has no light-tag gameplay.

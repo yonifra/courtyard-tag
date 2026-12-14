@@ -55,7 +55,7 @@ function legGoal(p,area,side,weight,run,length,stance,forward,left,air) {
     heel+.203*cos(pitch)-.083*sin(pitch));
   let y=clamp(support-p.z,.026,.405)+lift*weight*(1-.39*abs(left));
   if(air) {
-    const lead=side*(sin(TAU*p.stride)>.0?-1:1);
+    const lead=side*cos(TAU*p.stride);
     const rising=clamp(p.vz/5.45,-1,1);
     x=mix(x,side*.139,air);
     z=mix(z,.225*lead+.045*rising,air);
@@ -105,9 +105,9 @@ export function bindMotion(avatar) {
   function pose(p,area,age=1) {
     const speed=hypot(p.vx,p.vy),ground=1-ease(p.air),air=1-ground;
     const cx=cos(p.heading),sx=sin(p.heading);
-    const moving=max(.23,speed,.76*p.speed);
-    const left=(p.vy*sx-p.vx*cx)/moving;
-    const forward=(p.vx*sx+p.vy*cx)/moving;
+    const moving=max(.23,p.speed);
+    const left=(p.stepY*sx-p.stepX*cx)/moving;
+    const forward=(p.stepX*sx+p.stepY*cx)/moving;
     const {run,length,stance}=gait(p.speed,left);
     const phase=p.stride*TAU;
     const walk=ease(p.speed/1.86)*ground;

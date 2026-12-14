@@ -7,6 +7,7 @@ export const COLORS = ['#60ebdc', '#ffb056', '#fc7793', '#90baff'];
 export const VERSUS_GOAL = 7;
 export const WALK_SPEED = 2.19;
 export const RUN_SPEED = 7.2;
+export const RUSH_TIME = 3.2;
 const DRAW_TIME = .215;
 const QUICK_DRAW = .082;
 const PULSE_INTERVAL = .16;
@@ -23,8 +24,10 @@ const slots = [
   [-12.1, -3.75, 1.71, 1.38], [-19.7, 2.4, 1.41, 2.41], [-24.2, -4.5, 1.17, 1.19],
   [-16, 9.5, 1.5, 1.23], [-6.96, -10.27, 1.26, 1.88],
   [17.55, 9.81, 1.57, .93], [8.1, 5.16, 1.27, .68],
+  [-39,-4.7,1.58,1.19], [-27.7,28.2,1.53,2.03], [12.6,28.4,1.46,2.55],
+  [37.4,10.3,1.55,1.7], [29.75,-28.7,1.36,1.92], [-8.7,-28.1,1.58,2.65],
 ];
-export const TARGET_COUNT = slots.length;
+export const TARGET_COUNT = 10;
 
 function orient([x,y,w,d,a,top,bottom]) {
   return {x,y,w,d,c:cos(a),s:sin(a),top,bottom,span:hypot(w,d)};
@@ -48,7 +51,7 @@ function edgeDistance(sides,x,y) {
 export function levelFrom(data) {
   const surfaces = data.surfaces.map(([x,y,h,w,d,a,slope]) => ({x,y,h,w,d,c:cos(a),s:sin(a),slope}));
   const {bounds,scale,doors,starts}=data;
-  const level={blocks:data.blocks.map(orient),bounds,scale,doors,starts,surfaces};
+  const level={blocks:data.blocks.map(orient),bounds,scale,doors,starts,surfaces,pads:(data.pads??[]).map(orient)};
   if (data.court) {
     level.sides=polygon(data.lawn);
     level.plaza=polygon(data.plaza);
@@ -107,14 +110,16 @@ export function validInput(data) {
     && ['run','jump','draw','focus','fire','tap','use','touch'].every(k=>typeof data[k]==='boolean');
 }
 
-export function drawProgress(value,input,dt) {
-  const duration=input.draw && (input.tap||input.fire) ? QUICK_DRAW : DRAW_TIME;
-  return clamp(value+(input.draw?dt:-dt)/duration,0,1);
+export function drawProgress(p,input,dt,cooldown=p.cooldown) {
+  if(!input.draw)return max(0,p.draw-dt/DRAW_TIME);
+  if(input.tap||input.fire)return min(1,p.draw+dt/QUICK_DRAW);
+  const tuck=input.focus||cooldown ? 0 : .31*ease((p.speed-WALK_SPEED)/3);
+  return p.draw+clamp(1-tuck-p.draw,-dt/DRAW_TIME,dt/DRAW_TIME);
 }
 
 function position(zone,x,y,z,yaw,pitch) {
   return {zone,x,y,z,viewZ:z,vx:0,vy:0,vz:0,grounded:true,yaw,pitch,heading:yaw,turn:0,
-    stride:0,speed:0,draw:0,focus:0,cooldown:0,land:0,air:0};
+    stride:0,stepX:0,stepY:0,speed:0,draw:0,focus:0,cooldown:0,land:0,air:0,rush:0,onPad:false};
 }
 
 function player(world,id,name,slot) {
@@ -164,10 +169,16 @@ export function gait(speed,side) {
 
 export function move(level,p,input,dt) {
   p.yaw=input.yaw; p.pitch=input.pitch;
-  p.draw=drawProgress(p.draw,input,dt);
+  p.draw=drawProgress(p,input,dt);
   p.focus=clamp(p.focus+(input.focus&&input.draw?1:-1)*dt*6,0,1);
   p.cooldown=max(0,p.cooldown-dt);
-  const speed=input.focus?1.85:input.run?RUN_SPEED:WALK_SPEED;
+  const onPad=level.pads.some(pad=>{
+    const x=p.x-pad.x,y=p.y-pad.y;
+    return abs(x*pad.c+y*pad.s)<=pad.w && abs(y*pad.c-x*pad.s)<=pad.d;
+  });
+  p.rush=onPad && !p.onPad && p.grounded ? RUSH_TIME : max(0,p.rush-dt);
+  if(!onPad||p.grounded)p.onPad=onPad;
+  const speed=input.focus?1.85:(input.run?RUN_SPEED:WALK_SPEED)*(1+.46*ease(p.rush/.46));
   const magnitude=hypot(input.right,input.forward);
   const scale=speed/max(1,magnitude);
   const desiredX=(sin(p.yaw)*input.forward+cos(p.yaw)*input.right)*scale;
@@ -186,9 +197,12 @@ export function move(level,p,input,dt) {
   const swivel=clamp(delta*(1-Math.exp(-dt*(input.draw?22:15))),-dt*12,dt*12);
   p.heading+=swivel;
   p.turn+=(clamp(swivel/dt,-5,5)-p.turn)*(1-Math.exp(-dt*12));
-  p.speed+=(distance/dt-p.speed)*(1-Math.exp(-dt*14));
-  const side=distance>1e-6?(dy*sin(p.heading)-dx*cos(p.heading))/distance:0;
-  if(p.grounded)p.stride+=distance/gait(p.speed,side).length;
+  // Filter the stride direction as well as speed so a wall contact doesn't flip a boot mid-step.
+  const weight=1-Math.exp(-dt*14);
+  p.stepX+=(p.vx-p.stepX)*weight;
+  p.stepY+=(p.vy-p.stepY)*weight;
+  p.speed=hypot(p.stepX,p.stepY);
+  if(p.grounded)p.stride+=distance/gait(p.speed,0).length;
   const h=elevation(level,p.x,p.y);
   p.land=max(0,p.land-dt);
   if (input.jump && p.grounded) {p.vz=5.45;p.grounded=false;}
@@ -378,7 +392,7 @@ export function tick(world,inputs,dt=STEP) {
     } else if (hit.kind==='bot') {
       world.bots[hit.id].tagged=true;
       p.tags++;
-      world.done=world.bots.every(b=>b.tagged);
+      world.done=world.bots.filter(b=>b.tagged).length>=TARGET_COUNT;
     }
     if(world.done)break;
   }

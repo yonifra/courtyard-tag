@@ -1,6 +1,6 @@
 import ground from './.build/ground.json';
 import {addPlayer, areaFor, CAPACITY, clamp, COLORS, createWorld, doorAt, drawProgress, ease, emptyInput, levelFrom,
-  PROTOCOL, REJOIN_GRACE_MS, restart, RUN_SPEED, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
+  PROTOCOL, REJOIN_GRACE_MS, restart, RUN_SPEED, RUSH_TIME, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
 import {makeView} from './view.mjs';
 
 const $=id=>document.getElementById(id);
@@ -22,7 +22,7 @@ let rejoin,retryTimer,rejoinUntil;
 let input=emptyInput(),pending=0,lookPointer,walkPointer,padX=0,padY=0;
 let mouseFire=false,firePointer,onlineFrame=0,tipUntil=0,hitUntil=0,noticeUntil=0;
 let roster='',inviteLink='',sound=true,audio=null,locked=false;
-let footstep=0,previousZone='',seenDone=false,finishTime=0;
+let footstep=0,previousZone='',lastRush=0,seenDone=false,finishTime=0;
 const me=()=>world.players.find(p=>p.id===id);
 const active=()=>mode!=='menu'&&!dialog.open&&!world.done;
 
@@ -67,6 +67,8 @@ function flutter() {
 }
 
 function feedback(p) {
+  if(p.rush>lastRush+.12)chirp(320,1250,.23,.053);
+  lastRush=p.rush;
   if(p.zone!==previousZone) {
     previousZone=p.zone;
     footstep=Math.floor(2*p.stride);
@@ -148,7 +150,7 @@ function begin() {
   if(dialog.open)dialog.close();
   panel='';roster='';pending=0;hitUntil=0;seenDone=false;finishTime=0;
   previousZone=me().zone;
-  footstep=0;
+  footstep=0;lastRush=0;
   show('menu',false);show('hud',true);show('notice',false);
   show('invite',mode==='online');show('team',mode==='online');
   show('equip',mode!=='explore');show('fire',mode!=='explore');
@@ -174,8 +176,8 @@ function controls() {
   if(online)setInvite();
   modal('controls',mode==='menu'?'Controls':online?'Room menu':'Paused',
     online?'The room stays live. Use the mint lifts to travel between the park and the lofts.':
-    mode==='explore'?'Explore the park or take a mint lift into a loft.':
-    'Gold dots are bots. Pigeons fly away when tagged and return. Mint diamonds mark lifts to the apartments.',
+    mode==='explore'?'Follow the mint arrows out to the streets, or take a lift to the lofts.':
+    'Tag any 10 gold dots. Mint arrows give you a speed boost. Jump the striped hurdles. Mint diamonds mark lifts to the lofts.',
     ['keymap',...(mode!=='menu'?['resume']:[]),...(online?['share']:[])]);
 }
 
@@ -190,8 +192,8 @@ function completed() {
   const minutes=Math.floor(seconds/60),secs=String(seconds%60).padStart(2,'0');
   const mine=me().tags;
   const label=world.mode==='versus'?`${world.winner.name} finished with ${VERSUS_GOAL} tags. Your score: ${mine}.`:
-    mode==='online'?`Your team tagged all ${TARGET_COUNT} bots in ${minutes}:${secs}. You tagged ${mine}.`
-    :`You found all ${TARGET_COUNT} bots in ${minutes}:${secs}.`;
+    mode==='online'?`Your team tagged ${TARGET_COUNT} bots in ${minutes}:${secs}. You tagged ${mine}.`
+    :`You tagged ${TARGET_COUNT} bots in ${minutes}:${secs}.`;
   if(panel!=='complete')chirp(415,1245,.56,.065);
   const title=world.mode!=='versus'?'Courtyard clear!':world.winner.id===id?'You won!':'Round over';
   modal('complete',title,label+(host?'':' Waiting for the host to play again.'),host?['again']:[]);
@@ -211,7 +213,7 @@ function enterRoom() {
   const vs=ruleInLink()==='versus';
   modal('enter',joining?(vs?'Join Versus':'Join co-op'):'Private room',
     joining?(vs?'Compete with friends in Sky Court. First to seven light tags wins.':
-      'Work together to tag ten bots. Players cannot tag each other in co-op.'):
+      'Tag any ten bots in the park and streets. Players cannot tag each other in co-op.'):
     'Up to four players. Only people with your invitation link can join.',['enter']);
 }
 
@@ -295,7 +297,7 @@ function applyState(msg,joining) {
         if(p.id===id)input=emptyInput(p.yaw,p.pitch);
         return {...p};
       }
-      for (const k of ['name','tags','slot','grounded','shieldUntil','travelUntil','away'])prior[k]=p[k];
+      for (const k of ['name','tags','slot','grounded','shieldUntil','travelUntil','away','rush'])prior[k]=p[k];
       return prior;
     });
     for (const b of msg.bots)world.bots[b.id].tagged=b.tagged;
@@ -389,12 +391,12 @@ function networkStep(dt) {
   for (const p of world.players) {
     const update=latest.players.find(q=>q.id===p.id);
     if(!update)continue;
-    for(const a of ['x','y','z','viewZ','vx','vy','vz','air','turn','land','focus','stride','speed','heading','pitch','yaw'])
+    for(const a of ['x','y','z','viewZ','vx','vy','vz','air','turn','land','focus','stride','speed','stepX','stepY','heading','pitch','yaw'])
       p[a]+=(update[a]-p[a])*k;
     if (p.id===id) {
       p.pitch=input.pitch;p.yaw=input.yaw;
       // Pose the local hands immediately; the server alone awards tags.
-      p.draw=drawProgress(p.draw,input,dt);
+      p.draw=drawProgress(p,input,dt,update.cooldown);
     } else p.draw+=(update.draw-p.draw)*k;
   }
   for(const b of world.bots) {
@@ -626,7 +628,7 @@ function dot(x,y,r,color) {
 }
 function drawRadar(p) {
   const area=areaFor(level,p);
-  const k=p.zone==='sky'?4.6:4.3/area.scale;
+  const k=p.zone==='sky'?4.6:3.15/area.scale;
   radar.clearRect(0,0,260,260);
   radar.save();radar.translate(130,130);
   dot(0,0,125,'rgba(12,33,31,.87)');
@@ -640,6 +642,12 @@ function drawRadar(p) {
   }
   if(p.zone==='park'){
     footprint(ground.lawn,'#466946');footprint(ground.plaza,'#885e42');
+    for(const [x,y,w,d,a] of ground.streets) {
+      radar.save();radar.translate((x-p.x)*k,(p.y-y)*k);radar.rotate(-a);
+      radar.fillStyle='#536c70';
+      radar.fillRect(-(w+d)*k,-d*k,2*(w+d)*k,2*d*k);
+      radar.restore();
+    }
   } else {
     for(const s of area.surfaces) {
       radar.fillStyle='#42616a';
@@ -647,7 +655,8 @@ function drawRadar(p) {
     }
   }
   for (const b of area.blocks) {
-    if(!b.d || b.span<3 || b.bottom>p.z+1.9)continue;
+    if(!b.d || b.span<3 || b.bottom>p.z+1.9 || Math.abs(b.x-p.x)>b.span+125/k ||
+       Math.abs(b.y-p.y)>b.span+125/k)continue;
     radar.save();
     radar.translate((b.x-p.x)*k,(p.y-b.y)*k);radar.rotate(-Math.atan2(b.s,b.c));
     radar.fillStyle='#78908a';radar.fillRect(-k*b.w,-k*b.d,k*b.w*2,k*b.d*2);radar.restore();
@@ -655,6 +664,11 @@ function drawRadar(p) {
   for(const [x,y] of area.doors){
     radar.save();radar.translate((x-p.x)*k,(p.y-y)*k);radar.rotate(Math.PI*.25);
     radar.fillStyle='#91ffe7';radar.fillRect(-5,-5,10,10);radar.restore();
+  }
+  if(p.zone==='park')for(const [x,y,,,a] of ground.pads){
+    radar.save();radar.translate((x-p.x)*k,(p.y-y)*k);radar.rotate(-a);
+    radar.strokeStyle='#72ffe7';radar.lineWidth=3.5;
+    radar.beginPath();radar.moveTo(-6,3);radar.lineTo(0,-3);radar.lineTo(6,3);radar.stroke();radar.restore();
   }
   for(const b of world.bots)if(p.zone==='park'&&!b.tagged) {
     const dx=(b.x-p.x)*k,dy=(p.y-b.y)*k;
@@ -681,6 +695,8 @@ function hud(now) {
   const birdCount=world.flights.filter(t=>t>=0).length;
   show('flock',!sky && birdCount>0 && mode!=='explore');
   text('birdCount',`Pigeons ${birdCount} / ${world.flights.length}`);
+  show('rush',p.rush>0);
+  if(p.rush>0)$('rushTime').style.transform=`scaleX(${p.rush/RUSH_TIME})`;
   const atDoor=doorAt(level,p)>=0;
   text('useLabel',sky?'Return to park':'Enter loft');
   show('use',atDoor);
@@ -696,7 +712,8 @@ function hud(now) {
   }
   show('hit',now<hitUntil);
   const waiting=versus&&world.players.length<2;
-  show('tip',now<tipUntil||waiting||!touch.matches&&(sky!==versus));
+  show('tip',touch.matches?now>=noticeUntil && (waiting||now<tipUntil&&!p.rush)&&
+    (mode!=='online'||innerWidth>innerHeight):now<tipUntil||waiting||sky!==versus);
   text('tip',touch.matches?(waiting?'Invite a friend to start':mode==='explore'?'Push farther to sprint':'Hold and drag the gold button to aim and tag'):
     waiting?'Invite a friend to start  ·  I':sky&&!versus?'Q at any lift to return to the park':
     !sky&&versus?'Light-tag friends in Sky Court  ·  Q at a mint lift':

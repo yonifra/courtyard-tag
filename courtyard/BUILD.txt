@@ -24,7 +24,14 @@ list of files. The extracted railway/ folder is a standalone Railpack
 service; npm start runs the bundled server without HTML. The vercel/ folder
 uses RAILWAY_ORIGIN at build time to generate just public/index.html.
 Set PUBLIC_ORIGIN and the optional ROOM_HOST_CODE only on Railway.
-Never deploy the source tree, .build, or the entire ZIP to either service.
+For a Git-linked Vercel project use root courtyard, install with
+  npm ci --include=dev
+and build with
+  npm run build && node .build/online/vercel/web.mjs
+Publish only .build/online/vercel/public. Never serve the source tree,
+.build itself, or the entire ZIP. Railway uses the matching railway/
+package, not the Vercel output. The street circuit requires protocol 3
+on both sides; update the server and client together between games.
 
 Asset rebuild (from this directory, Blender 5.3, Python with Pillow, NumPy,
 SciPy, Shapely and scikit-image). Regenerate only when the art changes.
@@ -52,8 +59,13 @@ estimates. PLAN_SCALE expands the park's XY footprint by 1.4. The player,
 pigeons, furniture and vertical dimensions stay at their original scale.
 Six lifts link residential exteriors to the separate fictional Sky Court
 scene, which has two galleries, six furnished apartments and outdoor steps.
+The outer streets are a fictional gameplay loop, not a map of real roads.
+Their crossings, barriers, ramps and speed pads are authored in park.py
+and exported with the collision data used by both the browser and server.
 Camera 10 is the overhead view. Toggle collections 07, 08 and 09 off for a
 clear view of the plan. Camera 11 follows Earl's editable timeline.
+Views 12-14 show the market, skate lane and full circuit. To render them
+when building the park, add market skate loop to the park.py options.
 Hide the Earl and Pulse collections for environment-only views.
 
 Simulation: world.mjs runs locally for solo and on the server for private

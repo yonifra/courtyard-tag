@@ -6,7 +6,7 @@ import WebSocket from 'ws';
 import ground from './.build/ground.json' with {type:'json'};
 import {gameServer} from './rooms.mjs';
 import {levelFrom, addPlayer, emptyInput, move, createWorld, elevation, target, tick, STEP, PROTOCOL,
-  doorAt, restart, VERSUS_GOAL, flying, BIRD_FLIGHT} from './world.mjs';
+  doorAt, restart, VERSUS_GOAL, flying, BIRD_FLIGHT, RUN_SPEED, TARGET_COUNT} from './world.mjs';
 import {pigeonPose} from './motion.mjs';
 
 const level=levelFrom(ground);
@@ -35,6 +35,71 @@ test('paths, mound, stairs, landing, solid walls and access ramp share the walk 
   assert.ok(p.z>1.51);
   walk(5,-10.56,Math.PI,.9);
   assert.ok(p.y> -11.77*1.4);
+});
+
+// AC: The new streets form an unbroken circuit, including the raised shortcuts.
+// Behavior: Sprint from spawn → cross a speed pad → circle the buildings and return to the park.
+// @category: integration
+// @dependency: exported geometry, shared simulation
+// @complexity: medium
+// ROI: 10
+test('a continuous street lap reaches every corner and returns without a teleport',()=>{
+  const p=addPlayer(createWorld(level),'runner','Earl');
+  const input={...emptyInput(),forward:1,run:true};
+  let fastest=0,highest=0;
+  for(const [x,y] of [[.5,-9.85],[.5,-28],[38,-28],[38,28],[-39,28],[-39,-28],[.5,-28],[.5,-10]]) {
+    const dx=()=>x*level.scale-p.x,dy=()=>y*level.scale-p.y;
+    for(let frame=0;frame<16/STEP && Math.hypot(dx(),dy())>.29;frame++) {
+      input.yaw=Math.atan2(dx(),dy());
+      move(level,p,input,STEP);
+      fastest=Math.max(p.speed,fastest);
+      highest=Math.max(p.z,highest);
+    }
+    assert.ok(Math.hypot(dx(),dy())<=.29,`Blocked before ${x},${y}`);
+  }
+  assert.ok(fastest>RUN_SPEED*1.35 && highest>1.2);
+  for(let j=0;j<4/STEP;j++)move(level,p,emptyInput(),STEP);
+  assert.equal(p.rush,0);
+});
+
+// AC: The market hurdles are solid but can be jumped.
+// Behavior: Run at a striped barrier → stop at it, or jump across and land beyond it.
+// @category: core-functionality
+// @dependency: exported geometry, shared simulation
+// @complexity: medium
+// ROI: 9
+test('the striped market hurdle rewards a timed hop',()=>{
+  for(const jump of [false,true]) {
+    const p=addPlayer(createWorld(level),'runner','Earl');
+    Object.assign(p,{x:1.2*level.scale,y:29.36*level.scale,z:0});
+    const i={...emptyInput(Math.PI/2),forward:1,run:true};
+    for(let j=0;j<60;j++) {
+      i.jump=jump && j===16;
+      move(level,p,i,STEP);
+    }
+    assert.ok(jump?p.x>5*level.scale:p.x<4*level.scale);
+    assert.ok(p.grounded);
+  }
+});
+
+// AC: The extra bots offer alternate routes instead of making a round longer.
+// Behavior: Nine tags in the park → tag a market bot → victory with park bots still in play.
+// @category: core-functionality
+// @dependency: shared simulation, exported geometry
+// @complexity: medium
+// ROI: 9
+test('a street tag can complete a round without clearing every bot',()=>{
+  const w=createWorld(level),p=addPlayer(w,'runner','Earl');
+  for(const bot of w.bots.slice(1,TARGET_COUNT))bot.tagged=true;
+  const market=w.bots.find(b=>b.y>26*level.scale&&b.x>0);
+  assert.ok(market);
+  Object.assign(p,{x:market.x-7,y:market.y+.73,draw:1,z:0,viewZ:0});
+  const input={...emptyInput(Math.PI/2,0),draw:true,tap:true};
+  const [tag]=tick(w,new Map([[p.id,input]]));
+  assert.equal(tag.hit,market.id);
+  assert.ok(w.done && !w.bots[0].tagged);
+  restart(w);
+  assert.ok(!w.done && w.bots.every(b=>!b.tagged));
 });
 
 // AC: A quick tap tags within 100 ms, still requires a clear view, and counts once.

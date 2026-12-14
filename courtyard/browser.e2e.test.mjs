@@ -371,13 +371,17 @@ test('the split release keeps invitations on the website and recovers four WSS p
     await Promise.all(all.map(p=>p.reached(()=>p.welcomes===2&&p.state?.players.every(q=>!q.away))));
     await Promise.all(all.map(p=>p.team()));
     assert.deepEqual(all.map(p=>p.id),ids);
-    const start=host.state.players[0].stride;
+    await host.turn(263,0);
+    await host.page.keyboard.down('Shift');
     await host.page.keyboard.down('w');
-    await Promise.all(all.map(p=>p.reached(()=>p.state.players[0].stride>start)));
+    await Promise.all(all.map(p=>p.reached(()=>p.state.players[0].rush>0 && p.state.players[0].speed>9)));
+    await host.page.getByText('Rush',{exact:true}).waitFor();
     await host.page.keyboard.up('w');
+    await host.page.keyboard.up('Shift');
     for(const p of all) {
       assert.equal(p.state.host,host.id);
       assert.equal(p.state.players[0].tags,1);
+      assert.ok(p.state.players.slice(1).every(guest=>!guest.rush));
       assert.equal(p.page.url(),link);
       assert.ok(p.sockets.every(socket=>socket===endpoint));
     }

@@ -2,7 +2,7 @@ import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone} from 'three/addons/utils/SkeletonUtils.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {areaFor,COLORS,clamp,ease,elevation,RUN_SPEED,viewpoint,WALK_SPEED} from './world.mjs';
+import {areaFor,COLORS,clamp,ease,elevation,RUN_SPEED,RUSH_TIME,viewpoint,WALK_SPEED} from './world.mjs';
 import {accent,bindMotion,pigeonPose} from './motion.mjs';
 
 const vec=(x,y,z)=>new T.Vector3(x,z,-y);
@@ -10,6 +10,7 @@ const Z=new T.Vector3(0,0,1);
 const {sin,cos,PI}=Math;
 const loader=new GLTFLoader();
 const leaves=new Set(['shrub','tuft','foliage','jacaranda','palm']);
+const partitioned=new Set(['paint','lime','bark','foliage','jacaranda']);
 
 async function packed(id) {
   const node=document.getElementById(id);
@@ -35,14 +36,21 @@ function placePark(scene,gltf) {
     if (Number.isInteger(o.userData.birdIndex))flock[o.userData.birdIndex]=o;
     if(!o.isMesh||o.userData.piece)return;
     const zone=o.userData.zone==='sky'?sky:park;
-    const key=(zone===sky?'sky/':'park/')+o.material.name;
-    if (!groups.has(key))groups.set(key,{list:[],mat:o.material,zone});
+    const name=o.material.name.split('|').pop().trim();
+    const kind=!o.material.map && name!=='beacon' && name!=='glazing'?'paint':name;
+    const key=(zone===sky?'sky/':'park/')+kind;
+    if (!groups.has(key))groups.set(key,{cells:new Map(),mat:o.material,zone,kind});
     const g=o.geometry;
     g.applyMatrix4(o.matrixWorld);
-    groups.get(key).list.push(g);
+    // Keep large cross-map surfaces out of local batches so streets behind us can be culled.
+    const {center,radius}=g.boundingSphere;
+    const cell=zone===park&&partitioned.has(kind)&&radius<24?
+      `${Math.floor(center.x/28)}:${Math.floor(center.z/28)}`:'global';
+    const {cells}=groups.get(key);
+    if(!cells.has(cell))cells.set(cell,[]);
+    cells.get(cell).push(g);
   });
-  for (const [name,{list,mat,zone}] of groups) {
-    const kind=name.split('|').pop().trim();
+  for (const {cells,mat,zone,kind} of groups.values()) {
     const plant=leaves.has(kind);
     const map=mat.map;
     if(map) {
@@ -56,13 +64,15 @@ function placePark(scene,gltf) {
       emissive:kind==='beacon'?0x61ebc8:plant?0x060904:0x000000,
       emissiveMap:plant?map:null
     });
-    const geom=list.length===1?list[0]:mergeGeometries(list,false);
-    if(!geom)throw new Error(`Could not batch ${kind}.`);
-    const batch=mesh(zone,geom,surface);
-    batch.name=kind;
-    batch.castShadow=kind!=='tuft'&&kind!=='lawn'&&kind!=='aggregate';
-    batch.receiveShadow=kind!=='glazing';
-    if(list.length>1)list.forEach(g=>g.dispose());
+    for(const list of cells.values()) {
+      const geom=list.length===1?list[0]:mergeGeometries(list,false);
+      if(!geom)throw new Error(`Could not batch ${kind}.`);
+      const batch=mesh(zone,geom,surface);
+      batch.name=kind;
+      batch.castShadow=kind!=='tuft'&&kind!=='lawn'&&kind!=='aggregate';
+      batch.receiveShadow=kind!=='glazing';
+      if(list.length>1)list.forEach(g=>g.dispose());
+    }
     mat.dispose();
   }
   const plumage=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});
@@ -174,8 +184,8 @@ function tagger(group,slot) {
   return {device,animate,energy};
 }
 
-function drone(scene) {
-  const body=new T.Group();scene.add(body);
+function droneHull() {
+  const body=new T.Group();
   piece(body,orb,ivory,[0,0,0],[.308,.286,.266]);
   piece(body,orb,orange,[0,.041,.012],[.319,.258,.276]);
   piece(body,orb,black,[0,.02,.144],[.284,.174,.181]);
@@ -190,6 +200,27 @@ function drone(scene) {
   piece(body,orb,light,[0,-.324,0],[.062,.061,.062]);
   piece(body,cube,rubber,[0,.333,0],[.021,.145,.021]);
   piece(body,orb,gold,[0,.42,0],[.05,.05,.05]);
+  // Only the locator moves independently. Share a lit shell and luminous details across all bots.
+  const hull=new T.Group();
+  body.updateMatrixWorld(true);
+  for(const lit of [true,false]) {
+    const parts=body.children.filter(o=>!!o.material.isMeshStandardMaterial===lit).map(o=>{
+      const g=o.geometry.clone().applyMatrix4(o.matrixWorld);
+      const colors=new Float32Array(g.attributes.position.count*3);
+      for(let i=0;i<colors.length;i+=3)o.material.color.toArray(colors,i);
+      g.setAttribute('color',new T.BufferAttribute(colors,3));
+      return g;
+    });
+    const mat=lit?standard(0xffffff):glow(0xffffff);
+    mat.vertexColors=true;
+    mesh(hull,mergeGeometries(parts,false),mat);
+  }
+  return hull;
+}
+
+const hull=droneHull();
+function drone(scene) {
+  const body=hull.clone();scene.add(body);
   const locator=piece(body,ring,gold,[0,.724,0],[.091,.091,.1]);
   const ground=blob(scene,.93);
   return {body,ground,locator};
@@ -220,7 +251,8 @@ function actor(scene,template,p,own) {
   const pose=bindMotion(avatar);
   avatar.traverse(o=>{
     if(o.isSkinnedMesh) {
-      o.frustumCulled=false;
+      // Include the full reach of the rig even when the bind mesh is out of frame.
+      o.boundingSphere=new T.Sphere(o.worldToLocal(new T.Vector3(0,1,0)),1.64);
       o.receiveShadow=true;
     }
   });
@@ -266,7 +298,8 @@ function actor(scene,template,p,own) {
 }
 
 export async function makeView(canvas,progress) {
-  const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});
+  const mobile=matchMedia('(pointer:coarse)').matches;
+  const renderer=new T.WebGLRenderer({canvas,antialias:!mobile,alpha:false,powerPreference:'high-performance'});
   renderer.shadowMap.enabled=true;
   renderer.shadowMap.type=T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate=false;
@@ -280,7 +313,7 @@ export async function makeView(canvas,progress) {
   sun.position.set(12,52,-7);
   sun.target.position.set(-1,0,-1);
   sun.castShadow=true;
-  Object.assign(sun.shadow.camera,{near:1,far:106,left:-51,right:51,top:41,bottom:-41});
+  Object.assign(sun.shadow.camera,{near:1,far:116,left:-72,right:72,top:63,bottom:-63});
   sun.shadow.mapSize.set(2048,2048);
   sun.shadow.normalBias=.031;
   sun.shadow.bias=-.00019;
@@ -305,6 +338,7 @@ export async function makeView(canvas,progress) {
   let width=0,height=0,shotTime=-1,stage=null,round=0;
   const actors=new Map(), bots=[], bursts=[],queued=[];
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  const sparkMatrix=new T.Matrix4();
   function pulse(event,who) {
     queued.push({event,who});
   }
@@ -325,20 +359,20 @@ export async function makeView(canvas,progress) {
     const spark=mesh(scene,orb,core);
     const halo=mesh(scene,circle,m);
     halo.position.copy(to);halo.quaternion.copy(camera.quaternion);
-    const bits=[];
-    for(let i=0;i<(event.hit===null||reduced.matches?4:16);i++) {
-      const o=mesh(scene,particle,m);
-      const dir=new T.Vector3().randomDirection().multiplyScalar(1.88+Math.random()*3.4);
-      bits.push({o,dir});
-    }
-    bursts.push({m,core,ray,streak,halo,spark,wave,bits,from,to,length,axis,t:0,
+    const count=event.hit===null||reduced.matches?4:16;
+    const bits=new T.InstancedMesh(particle,m,count);
+    bits.position.copy(to);bits.frustumCulled=false;
+    scene.add(bits);
+    const directions=Array.from({length:count},()=>new T.Vector3().randomDirection().multiplyScalar(1.88+Math.random()*3.4));
+    bursts.push({m,core,ray,streak,halo,spark,wave,bits,directions,from,to,length,axis,t:0,
       duration:clamp(length/178,.045,.102),zone:event.zone});
   }
   function effects(dt,zone) {
     for(let j=bursts.length-1;j>=0;j--) {
       const e=bursts[j],t=e.t;
       if(t>.48||e.zone!==zone) {
-        scene.remove(e.halo,e.ray,e.streak,e.spark,e.wave,...e.bits.map(b=>b.o));
+        scene.remove(e.halo,e.ray,e.streak,e.spark,e.wave,e.bits);
+        e.bits.dispose();
         e.m.dispose();e.core.dispose();bursts.splice(j,1);
         continue;
       }
@@ -359,11 +393,15 @@ export async function makeView(canvas,progress) {
       e.m.opacity=1-ease(impact/.348);
       e.halo.visible=impact>0;
       e.halo.scale.setScalar(.051+.494*(1-(1-clamp(impact/.284,0,1))**3));
-      for(const {o,dir} of e.bits) {
-        o.visible=impact>0;
-        o.position.copy(e.to).addScaledVector(dir,(1-Math.exp(-impact*5))*.206);
-        o.position.y-=impact*impact*2.93;
-        o.scale.setScalar(e.m.opacity);
+      e.bits.visible=impact>0&&e.m.opacity>0;
+      if(e.bits.visible) {
+        const spread=(1-Math.exp(-impact*5))*.206;
+        sparkMatrix.makeScale(e.m.opacity,e.m.opacity,e.m.opacity);
+        e.directions.forEach(({x,y,z},i)=>{
+          sparkMatrix.setPosition(x*spread,y*spread-impact*impact*2.93,z*spread);
+          e.bits.setMatrixAt(i,sparkMatrix);
+        });
+        e.bits.instanceMatrix.needsUpdate=true;
       }
       e.t+=dt;
     }
@@ -371,7 +409,7 @@ export async function makeView(canvas,progress) {
   function draw(world,me,dt,home,explore) {
     if (width!==canvas.clientWidth || height!==canvas.clientHeight) {
       width=canvas.clientWidth;height=canvas.clientHeight;
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.4,Math.sqrt(1920000/(width*height))));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.4,Math.sqrt((mobile?920000:1920000)/(width*height))));
       renderer.setSize(width,height,false);
       camera.aspect=width/height;
     }
@@ -404,8 +442,10 @@ export async function makeView(canvas,progress) {
       const walk=ease(me.speed/WALK_SPEED)*(1-zoom)*(1-me.air);
       camera.rotateZ(-.0034*walk*sin(me.stride*2*PI)+.0016*me.turn*(1-zoom));
     }
+    const sprint=ease((me.speed-WALK_SPEED)/(RUN_SPEED-WALK_SPEED));
+    const rush=ease((RUSH_TIME-me.rush)/.21)*ease(me.rush/.49);
     camera.fov=home?53:56-3*ease(me.draw)-21*zoom
-      +(reduced.matches?0:4*ease((me.speed-WALK_SPEED)/(RUN_SPEED-WALK_SPEED))*(1-zoom)+.53*accent(world.time-shotTime));
+      +(reduced.matches?0:(4+3*rush)*sprint*(1-zoom)+.53*accent(world.time-shotTime));
     // Maintain shoulder clearance in portrait without shifting the reticle off the game ray.
     if(!home && camera.aspect<.86)
       camera.fov=Math.min(94,360/PI*Math.atan(Math.tan(camera.fov*PI/360)*.86/camera.aspect));

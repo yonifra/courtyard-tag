@@ -21,6 +21,7 @@
     <symbol id="walk" viewBox="0 0 24 24"><path d="m3 21 6-6 1.8-6L6 10l-2 4m6.8-5L14 13l5 1M9 15l6 1 1 5"/><circle cx="13.5" cy="4.5" r="2"/></symbol>
     <symbol id="music" viewBox="0 0 24 24"><path d="M3 10h4l5-5v14l-5-5H3Zm13-2q4 4 0 8m3-11q7 7 0 14"/></symbol>
     <symbol id="lift" viewBox="0 0 24 24"><path d="M3 21V3h18v18M7 12l5-5 5 5M7 18l5-5 5 5"/></symbol>
+    <symbol id="chevrons" viewBox="0 0 24 24"><path d="m4 12 8-6 8 6M4 19l8-6 8 6" stroke-width="3"/></symbol>
     <symbol id="bird" viewBox="0 0 24 24"><path d="M2 4q6 1 10 7 4-6 10-7-2 7-7 10l1 5-4-2-4 2 1-5Q4 11 2 4Z"/></symbol>
   </svg>
   <canvas id="view" tabindex="0" aria-label="Third-person view of the neighborhood park"></canvas>
@@ -32,7 +33,7 @@
     <header><div class="emblem">GI<span>11</span></div><span class="hairline"></span><span>Courtyard tag</span></header>
     <div class="intro">
       <h1>Giborei<br><em>Israel</em></h1>
-      <p>Tag the hovering bots, send the pigeons flying or step into a loft above Sky Court.</p>
+      <p>Tag any 10 bots. Ride the mint speed pads from the park to the market and skate ramps.</p>
       <div class="buttons">
         <button class="primary" id="solo"><svg><use href="#play"/></svg>Play solo</button>
         <button id="group"><svg><use href="#people"/></svg><span id="groupName">Multiplayer</span></button>
@@ -46,6 +47,7 @@
     <div id="shade"></div>
     <div class="topLeft">
       <div class="mission"><svg><use id="taskSvg" href="#pulse"/></svg><div><small id="objective">Bots tagged</small><strong id="score">0 / 10</strong></div><div id="team" hidden></div></div>
+      <div id="rush" role="status" hidden><svg><use href="#chevrons"/></svg> Rush <span><i id="rushTime"></i></span></div>
       <div id="flock" hidden><svg><use href="#bird"/></svg><span id="birdCount"></span></div>
       <ul id="players" aria-label="Players and tags"></ul>
     </div>
@@ -55,12 +57,12 @@
     </div>
     <div id="cross" hidden><i></i><i></i><i></i><i></i></div>
     <div id="hit" hidden><svg viewBox="0 0 40 40"><path d="M4 4l9 9m14 14 9 9M36 4l-9 9M13 27l-9 9"/></svg></div>
-    <canvas id="radar" width="260" height="260" aria-label="Radar. Gold dots are untagged bots."></canvas>
+    <canvas id="radar" width="260" height="260" aria-label="Radar. Gold dots are bots, mint arrows are speed pads and diamonds are lifts."></canvas>
     <button id="use" hidden><svg><use href="#lift"/></svg><span id="useLabel">Enter loft</span><kbd>Q</kbd></button>
     <div id="tip"></div>
     <button id="equip"><svg><use href="#pulse"/></svg><span id="equipLabel">Draw</span><kbd>E</kbd></button>
     <div id="mobile">
-      <div id="pad"><i></i></div>
+      <div id="pad"><i></i><svg><use href="#chevrons"/></svg></div>
       <button aria-label="Jump" id="jump"><svg viewBox="0 0 24 24"><path d="M4 11l8-8 8 8M12 4v15M4 21h16"/></svg></button>
       <button aria-label="Pulse" aria-description="Hold for repeated pulses. Drag while holding to aim." id="fire"><svg><use href="#pulse"/></svg></button>
     </div>
@@ -72,7 +74,7 @@
     <form id="enter" hidden>
       <fieldset id="rules">
         <legend>Game mode</legend>
-        <label><input type="radio" name="rules" value="coop" checked><span><b>Co-op</b>Tag 10 bots together in the park.</span></label>
+        <label><input type="radio" name="rules" value="coop" checked><span><b>Co-op</b>Tag any 10 bots in the park and streets.</span></label>
         <label><input type="radio" name="rules" value="versus"><span><b>Versus</b>Tag friends across Sky Court. First to 7 wins.</span></label>
       </fieldset>
       <label for="name">Display name</label>
