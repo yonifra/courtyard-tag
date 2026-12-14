@@ -1,6 +1,6 @@
 import ground from './.build/ground.json';
 import {addPlayer, alignCar, areaFor, CAPACITY, carAt, clamp, COLORS, createWorld, doorAt, drawProgress, ease, emptyInput, levelFrom,
-  insideCharge, PROTOCOL, REJOIN_GRACE_MS, restart, RUN_SPEED, RUSH_TIME, SHIELDS, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
+  insideCharge, MAX_HEALTH, PROTOCOL, REJOIN_GRACE_MS, restart, RUN_SPEED, RUSH_TIME, SHIELDS, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
 import {makeView} from './view.mjs';
 
 const $=id=>document.getElementById(id);
@@ -20,6 +20,7 @@ const radar=$('radar').getContext('2d');
 const cells=Array.from({length:SHIELDS},()=>document.createElement('i'));
 $('cells').append(...cells);
 $('shield').setAttribute('aria-valuemax',SHIELDS);
+$('health').setAttribute('aria-valuemax',MAX_HEALTH);
 let view,world,mode='menu',panel='',id='solo',socket,latest,previousRound=0;
 let rejoin,retryTimer,rejoinUntil;
 let input=emptyInput(),pending=0,lookPointer,walkPointer,padX=0,padY=0;
@@ -29,7 +30,7 @@ let footstep=0,previousZone='',lastRush=0,seenDone=false,finishTime=0;
 let previousCar=-1,brakePointer,orbit=0,orbitUntil=0;
 let lastCharge,damageUntil=0;
 const me=()=>world.players.find(p=>p.id===id);
-const active=()=>mode!=='menu'&&!dialog.open&&!world.done;
+const active=()=>mode!=='menu'&&!dialog.open&&!world.done&&!me().respawnAt;
 
 function toast(message) {
   text('notice',message);
@@ -169,7 +170,7 @@ function home(clearRoom=false) {
   input=emptyInput();world=createWorld(level);addPlayer(world,id,'Earl');
   show('menu',true);show('hud',false);show('homeError',false);show('notice',false);
   text('groupName',!hosted?'Multiplayer':roomInLink()?'Join room':'Create room');
-  text('netMode',hosted?'Solo + private co-op':'Offline');
+  text('netMode',hosted?'Solo + private rooms':'Offline');
   inviteLink='';roster='';
   if(hosted&&roomInLink())enterRoom();
 }
@@ -226,7 +227,7 @@ function completed() {
     modal('complete','Tagged out!',`You tagged ${mine} of ${TARGET_COUNT} bots in ${minutes}:${secs}. Dodge the red circle or tag the charging bot to restore a shield.`,['again']);
     return;
   }
-  const label=world.mode==='versus'?`${world.winner.name} finished with ${VERSUS_GOAL} tags. Your score: ${mine}.`:
+  const label=world.mode==='versus'?`${world.winner.name} finished with ${VERSUS_GOAL} KOs. Your score: ${mine}.`:
     mode==='online'?`Your team tagged ${TARGET_COUNT} bots in ${minutes}:${secs}. You tagged ${mine}.`
     :`You tagged ${TARGET_COUNT} bots in ${minutes}:${secs}.`;
   if(panel!=='complete')chirp(415,1245,.56,.065);
@@ -247,7 +248,7 @@ function enterRoom() {
   $('connect').disabled=false;
   const vs=ruleInLink()==='versus';
   modal('enter',joining?(vs?'Join Versus':'Join co-op'):'Private room',
-    joining?(vs?'Compete with friends in Sky Court. First to seven light tags wins.':
+    joining?(vs?'Players only, in Sky Court and the park. First to seven KOs wins.':
       'Tag any ten bots in the park and streets. Players cannot tag each other in co-op.'):
     'Up to four players. Only people with your invitation link can join.',['enter']);
 }
@@ -264,14 +265,14 @@ function setInvite() {
 function showInvite() {
   if(mode!=='online'||!inviteLink||world.done)return;
   setInvite();
-  const title=world.mode==='versus'?'Sky Court · Versus':'Courtyard · Co-op';
+  const title=world.mode==='versus'?'Versus · Players only':'Courtyard · Co-op';
   modal('invite','Invite friends',`${title}. Send this link to up to three friends. They can join mid-round.`,['share','resume']);
   text('resume','Enter park');
 }
 
 async function shareInvite() {
   try {
-    await navigator.share({title:'Courtyard Tag',text:world.mode==='versus'?'Join me in Sky Court':'Join my co-op room',url:inviteLink});
+    await navigator.share({title:'Courtyard Tag',text:world.mode==='versus'?'Join my Versus room':'Join my co-op room',url:inviteLink});
   } catch(e) {
     if(e.name!=='AbortError')text('scope','Sharing was unavailable. Use Copy link instead.');
   }
@@ -338,11 +339,17 @@ function applyState(msg,joining) {
   } else {
     world.players=msg.players.map(p=>{
       const prior=world.players.find(q=>q.id===p.id);
-      if(!prior||prior.zone!==p.zone||prior.car!==p.car){
-        if(p.id===id)input=emptyInput(p.yaw,p.pitch);
+      if(!prior||prior.zone!==p.zone||prior.car!==p.car||prior.respawnAt!==p.respawnAt){
+        if(p.id===id) {
+          input=emptyInput(p.yaw,p.pitch);
+          if(prior?.respawnAt!==p.respawnAt) {
+            neutral();
+            if(!p.respawnAt)toast('Back in play · Shielded');
+          }
+        }
         return {...p};
       }
-      for (const k of ['name','tags','slot','grounded','shieldUntil','travelUntil','away','rush'])prior[k]=p[k];
+      for (const k of ['name','tags','slot','grounded','shieldUntil','travelUntil','away','rush','health'])prior[k]=p[k];
       return prior;
     });
     for (const b of msg.bots)world.bots[b.id].tagged=b.tagged;
@@ -411,6 +418,8 @@ function openRoom(hello,attempt=0) {
       if(attempt) {attempt=0;toast('Reconnected');}
     } else if(msg.type==='pulse') {
       pulse(msg);
+    } else if(msg.type==='damage') {
+      damageFeedback(msg);
     } else if (msg.type==='error') {
       errorRoom(msg.message,msg.code);
       if(msg.code==='HOST_CODE' && hello.type==='create') {
@@ -468,12 +477,26 @@ function pulse(e) {
     } else chirp(710,1190,.18,.041);
     if(p.id===id)hitUntil=performance.now()+194;
     const who=p.id===id?'You':p.name;
-    if(e.kind==='player'){
-      const other=world.players.find(q=>q.id===e.hit);
-      toast(`${who} tagged ${e.hit===id?'you':other?.name??'a player'}`);
-    } else if(e.kind==='bird')toast(p.id===id?'Pigeon tagged!':`${who} sent a pigeon flying`);
+    if(e.kind==='player')return;
+    if(e.kind==='bird')toast(p.id===id?'Pigeon tagged!':`${who} sent a pigeon flying`);
     else toast(p.id===id?'Bot tagged':`${who} tagged a bot`);
   }
+}
+
+function damageFeedback(e) {
+  if(e.round!==world.round||e.zone!==me().zone)return;
+  const from=world.players.find(p=>p.id===e.player),to=world.players.find(p=>p.id===e.hit);
+  if(!from||!to)return;
+  if(e.hit===id) {
+    damageUntil=performance.now()+280;
+    chirp(215,72,.235,.07);
+    toast(e.health?`${from.name} · −${e.amount} HP`:`Knocked out by ${from.name}`);
+  } else if(e.player===id) {
+    hitUntil=performance.now()+195;
+    toast(e.health?`${to.name} · ${e.health} HP`:`KO · ${to.name}  +1`);
+    if(!e.health)chirp(540,1370,.38,.064);
+  }
+  if(!e.health)view.knockout(e);
 }
 
 function rivalPulse(e) {
@@ -792,7 +815,7 @@ function drawRadar(p) {
       dot(dx/s,dy/s,11,'#fff9e4');dot(dx/s,dy/s,8,'#fa4939');
     } else dot(dx/s,dy/s,6.1,'#ffc74f');
   }
-  for(const friend of world.players)if(friend.zone===p.zone&&friend.id!==id)
+  for(const friend of world.players)if(friend.zone===p.zone&&friend.id!==id&&!friend.respawnAt&&!friend.away)
     dot((friend.x-p.x)*k,(p.y-friend.y)*k,7.1,COLORS[friend.slot]);
   radar.restore();
   radar.fillStyle='#ffffff30';radar.beginPath();radar.moveTo(0,0);
@@ -830,7 +853,17 @@ function hud(now) {
   const sky=p.zone==='sky', versus=world.mode==='versus',driving=p.car>=0;
   const sceneName=sky?'Sky Court':'Kfar Saba';
   shieldHud(p,now);
-  text('objective',mode==='explore'?sceneName:versus?'Versus · tags':'Bots tagged');
+  show('health',versus);
+  if(versus && $('health').getAttribute('aria-valuenow')!==String(p.health)) {
+    text('hp',String(p.health));
+    $('health').setAttribute('aria-valuenow',p.health);
+    $('health').classList.toggle('low',p.health<=30);
+    $('hpFill').style.transform=`scaleX(${p.health/MAX_HEALTH})`;
+  }
+  $('hud').classList.toggle('out',!!p.respawnAt);
+  show('out',p.respawnAt&&!world.done);
+  if(p.respawnAt)text('respawn',`Back in ${Math.max(1,Math.ceil(p.respawnAt-world.time))}s`);
+  text('objective',mode==='explore'?sceneName:versus?'Versus · KOs':'Bots tagged');
   text('score',mode==='explore'?(driving?'Free drive':'Free walk'):versus?`${p.tags} / ${VERSUS_GOAL}`:
     `${world.bots.filter(b=>b.tagged).length} / ${TARGET_COUNT}`);
   const birdCount=world.flights.filter(t=>t>=0).length;
@@ -852,7 +885,7 @@ function hud(now) {
   show('radar',mode!=='explore'||sky||driving);
   text('equipLabel',input.draw?'Stow':'Draw');
   if($('focus').getAttribute('aria-pressed')!==String(input.focus))$('focus').setAttribute('aria-pressed',String(input.focus));
-  const reticle=!driving && mode!=='explore' && (touch.matches||input.draw||p.draw>.3);
+  const reticle=!driving && !p.respawnAt && mode!=='explore' && (touch.matches||input.draw||p.draw>.3);
   show('cross',reticle);
   if(reticle) {
     const hit=target(world,p,input.touch||touch.matches);
@@ -862,18 +895,18 @@ function hud(now) {
   }
   show('hit',now<hitUntil);
   const waiting=versus&&world.players.length<2;
-  show('tip',touch.matches?now>=noticeUntil && (waiting||now<tipUntil&&!p.rush)&&
-    (mode!=='online'||innerWidth>innerHeight):now<tipUntil||waiting||sky!==versus);
+  show('tip',!p.respawnAt && (touch.matches?now>=noticeUntil && (waiting||now<tipUntil&&!p.rush)&&
+    (mode!=='online'||innerWidth>innerHeight):now<tipUntil||waiting||sky&&!versus));
   text('tip',driving?(touch.matches?'Steer with the pad. Pull back to reverse.':'W / S  Drive   ·   A / D  Steer   ·   Space  Brake'):
     world.charge?'Move out of the ring or tag the charging bot':
     touch.matches?(waiting?'Invite a friend to start':mode==='explore'?'Push farther to sprint':'Hold and drag the gold button to aim and tag'):
     waiting?'Invite a friend to start  ·  I':sky&&!versus?'Q at any lift to return to the park':
-    !sky&&versus?'Light-tag friends in Sky Court  ·  Q at a mint lift':
+    versus?'First to 7 KOs   ·   Q  Car / lift   ·   P  Menu':
     mode==='explore'?'WASD  Move   ·   Shift  Run   ·   Space  Jump   ·   Q  Car / lift':
     input.draw?'Click / F  Pulse   ·   Right click  Focus   ·   P  Menu':'WASD  Move   ·   E  Draw   ·   Q  Car / lift   ·   P  Menu');
   if(!$('radar').hidden)drawRadar(p);
   if(mode!=='online')return;
-  const list=world.players.map(p=>`${p.id}-${p.tags}-${p.zone}-${p.car}-${!!p.away}`).join(',');
+  const list=world.players.map(p=>`${p.id}-${p.tags}-${p.zone}-${p.car}-${p.health}-${!!p.away}`).join(',');
   if(roster===list)return;
   roster=list;
   text('team',`${world.players.length} / ${CAPACITY}`);
@@ -882,8 +915,17 @@ function hud(now) {
     const chip=document.createElement('i');
     chip.style.backgroundColor=COLORS[p.slot];
     const total=document.createElement('b');total.textContent=String(p.tags);
-    const place=p.away?'rejoining':p.car>=0?'driving':p.zone==='park'?'park':'loft';
-    item.append(chip,`${p.slot+1} · ${p.name}${p.id===id?' (you)':''} · ${place}`,total);
+    const place=p.away?'rejoining':p.respawnAt?'out':p.car>=0?'driving':p.zone==='park'?'park':'loft';
+    const label=document.createElement('span');
+    label.textContent=`${p.slot+1} · ${p.name}${p.id===id?' (you)':''} · ${place}`;
+    item.append(chip,label);
+    if(versus) {
+      const hp=document.createElement('small');
+      hp.classList.toggle('low',p.health<=30);
+      hp.textContent=`${p.health} HP`;
+      item.append(hp);
+    }
+    item.append(total);
     return item;
   }));
 }

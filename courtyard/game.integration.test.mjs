@@ -432,22 +432,20 @@ test('six exterior lifts reach distinct playable rooms with stairs and return li
   assert.ok(p.z>3.23&&p.y>8);
 });
 
-// AC: Versus is an explicit room mode with light-tagging across the fictional court.
-// Behavior: Pulse across lofts → shield the tagged player → win, restart and isolate co-op.
+// AC: Versus hits reduce health in both zones, with one point per knockout.
+// Behavior: Hit across the lofts → finish a knockout → wait for a protected respawn → win and restart.
 // @category: core-functionality
 // @dependency: shared simulation
 // @complexity: medium
 // ROI: 10
-test('Versus respects walls and immunity, scores once per tag and supports rematches',()=>{
+test('Versus awards one KO, disables play while out and respawns with protection',()=>{
   const w=createWorld(level,'versus');
   const p=addPlayer(w,'a','A'),other=addPlayer(w,'b','B');
-  const i={...emptyInput(2.85,-.015),draw:true,fire:true};
-  const inputs=new Map([[p.id,i],[other.id,emptyInput(other.yaw,other.pitch)]]);
-  for (let j=0;j<60;j++)tick(w,inputs);
-  assert.equal(p.tags,1);
-  assert.ok(other.shieldUntil>w.time);
-  assert.equal(target(w,p).id,null);
-  for (let j=0;j<80;j++)tick(w,new Map());
+  const i={...emptyInput(2.85,-.015),draw:true,tap:true};
+  const j=emptyInput(other.yaw,other.pitch),inputs=new Map([[p.id,i],[other.id,j]]);
+  for(let k=0;k<10;k++)tick(w,inputs);
+  assert.ok(other.health>0 && other.health<100,'One pulse should visibly reduce health');
+  assert.equal(p.tags,0);
   assert.equal(target({...w,mode:'coop'},p).id,null);
   assert.equal(target(w,p).id,other.id);
   const wall=levelFrom({...ground,court:{...ground.court,blocks:[[0,0,20,.3,0,10,0]]}});
@@ -455,14 +453,77 @@ test('Versus respects walls and immunity, scores once per tag and supports remat
   other.zone='park';
   assert.equal(target(w,p).id,null);
   other.zone='sky';
-  for(let j=0;j<860&&!w.done;j++)tick(w,inputs);
+  i.fire=true;
+  for(let k=0;k<90;k++)tick(w,inputs);
+  assert.equal(other.health,0);
+  assert.equal(p.tags,1);
+  assert.equal(target(w,p).id,null);
+  const out=[other.x,other.y,other.z];
+  Object.assign(j,{forward:1,draw:true,fire:true,tap:true,use:true,jump:true});
+  for(let k=0;k<20;k++)assert.ok(!tick(w,inputs).some(e=>e.player===other.id));
+  assert.deepEqual([other.x,other.y,other.z],out);
+  assert.equal(p.tags,1);
+  i.fire=false;
+  for(let k=0;k<220 && other.respawnAt;k++)tick(w,inputs);
+  assert.equal(other.health,100);
+  assert.ok(other.shieldUntil>w.time);
+  assert.equal(other.zone,'sky');
+  assert.ok(!j.fire && !j.use && !j.tap);
+  Object.assign(other,{x:-1.72,y:-13.86,z:3.24});
+  assert.equal(target(w,p).id,null);
+  while(w.time<other.shieldUntil)tick(w,inputs);
+  p.tags=VERSUS_GOAL-1;
+  i.fire=true;
+  for(let k=0;k<90&&!w.done;k++)tick(w,inputs);
   assert.equal(w.winner.id,p.id);
   assert.equal(p.tags,VERSUS_GOAL);
   restart(w);
   assert.equal(w.done,false);
   assert.equal(w.winner,null);
   assert.equal(other.shieldUntil,0);
+  assert.equal(other.health,100);
+  assert.equal(other.respawnAt,0);
   assert.equal(p.tags,0);
+  assert.deepEqual(w.bots,[]);
+});
+
+// AC: Leaving Sky Court keeps Versus player-only and allows outdoor damage.
+// Behavior: Fire outdoors → only an exposed opponent in this zone loses health.
+// @category: core-functionality
+// @dependency: shared simulation, lifts, room snapshots
+// @complexity: medium
+// ROI: 10
+test('Versus hits work in the outdoor park without bots, friendly fire or cross-zone damage',()=>{
+  for(const mode of ['versus','coop']){
+    const w=createWorld(level,mode);
+    const p=addPlayer(w,'a','A'),q=addPlayer(w,'b','B');
+    const i={...emptyInput(Math.PI/2,-.035),draw:true,fire:true},inputs=new Map([[p.id,i]]);
+    Object.assign(p,{zone:'park',x:0,y:-39.2,z:0,viewZ:0});
+    Object.assign(q,{zone:'park',x:6,y:-39.93,z:0,viewZ:0});
+    const events=[];
+    for(let k=0;k<10;k++)events.push(...tick(w,inputs));
+    const state=snapshot(w);
+    if(mode==='coop') {
+      assert.ok(!events.some(e=>e.kind==='player'));
+      assert.equal(p.tags,0);
+      assert.ok(w.bots.length>=TARGET_COUNT);
+      continue;
+    }
+    assert.equal(events.find(e=>e.type==='pulse')?.hit,q.id);
+    assert.deepEqual(state.bots,[]);
+    assert.ok(state.players[1].health<100 && state.players[1].health>0);
+    const health=q.health;
+    q.zone='sky';
+    for(let k=0;k<30;k++)tick(w,inputs);
+    q.zone='park';q.away=true;
+    for(let k=0;k<30;k++)tick(w,inputs);
+    assert.equal(q.health,health);
+    delete q.away;
+    for(let k=0;k<90;k++)tick(w,inputs);
+    assert.equal(p.tags,1);
+    for(let k=0;k<200 && q.respawnAt;k++)tick(w,inputs);
+    assert.ok(q.zone==='park' && q.health===100 && q.shieldUntil>w.time);
+  }
 });
 
 function wait(peer,check) {

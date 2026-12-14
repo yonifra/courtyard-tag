@@ -1,6 +1,6 @@
 GIBOREI ISRAEL / COURTYARD TAG - ONLINE
 
-Drivable streets release (protocol 4). If updating, deploy the new Railway
+Versus health release (protocol 5). If updating, deploy the new Railway
 server and Vercel client between matches. Refresh open tabs afterward.
 For a Git-linked website, use the repository settings in courtyard/BUILD.txt
 instead of deploying vercel/ manually. The Railway upload is separate.

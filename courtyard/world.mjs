@@ -1,10 +1,11 @@
 // Coordinates are shared with Blender: x/y on the ground, z above it. Angles in radians.
-export const PROTOCOL = 4;
+export const PROTOCOL = 5;
 export const CAPACITY = 4;
 export const REJOIN_GRACE_MS = 20000;
 export const STEP = 1 / 60;
 export const COLORS = ['#60ebdc', '#ffb056', '#fc7793', '#90baff'];
 export const VERSUS_GOAL = 7;
+export const MAX_HEALTH = 100;
 export const WALK_SPEED = 2.19;
 export const RUN_SPEED = 7.2;
 export const RUSH_TIME = 3.2;
@@ -128,11 +129,11 @@ function player(world,id,name,slot) {
   const [x,y,angle]=area.starts[slot];
   const {yaw,pitch}=emptyInput(angle,versus?-.022:undefined);
   return {id,name,slot,...position(versus?'sky':'park',x,y,elevation(area,x,y),yaw,pitch),
-    tags:0,shieldUntil:0,travelUntil:0};
+    tags:0,shieldUntil:0,travelUntil:0,...(versus?{health:MAX_HEALTH,respawnAt:0}:{})};
 }
 
 export function doorAt(level,p) {
-  if (!p.grounded||p.car>=0)return -1;
+  if (!p.grounded||p.car>=0||p.respawnAt)return -1;
   return areaFor(level,p).doors.findIndex(([x,y,z])=>abs(z-p.z)<.28&&hypot(x-p.x,y-p.y)<1.65);
 }
 
@@ -445,6 +446,46 @@ function resolveCharge(world,events) {
 
 export const flying=(world,id)=>world.flights[id]>=0 && world.time-world.flights[id]<BIRD_FLIGHT;
 
+function opponent(world,p,q) {
+  return world.mode==='versus' && q.id!==p.id && q.zone===p.zone && !q.away && !q.respawnAt && world.time>=q.shieldUntil;
+}
+
+function damage(world,p,q,amount,source,events) {
+  const lost=min(q.health,amount);
+  q.health-=lost;
+  events.push({type:'damage',round:world.round,zone:q.zone,player:p.id,hit:q.id,
+    amount:lost,health:q.health,source,end:[q.x,q.y,q.z+1]});
+  if(q.health)return;
+  stopCar(world,q);
+  q.car=-1;
+  q.respawnAt=world.time+2.5;
+  q.draw=q.focus=q.speed=q.rush=0;
+  if(++p.tags===VERSUS_GOAL) {
+    world.done=true;
+    world.winner={id:p.id,name:p.name,slot:p.slot};
+  }
+}
+
+function respawn(world,p) {
+  const area=areaFor(world.level,p);
+  const starts=p.zone==='sky'?area.starts:[...area.starts,[-30,-10,1.3],[-21,12,2.1],[20,-7,-1.2],
+    [26,22,Math.PI],[0,-31,0],[35,38,-1.9],[-38,-39,.7]];
+  let best=-1,spawn;
+  for(const [x,y,yaw=.98] of starts) {
+    const z=elevation(area,x,y);
+    if(obstructed(area,x,y,z+.06,radius,1.8))continue;
+    let gap=Infinity;
+    for(const q of world.players)if(q!==p && !q.respawnAt && !q.away && q.zone===p.zone)
+      gap=min(gap,hypot(x-q.x,y-q.y));
+    if(gap>best) {
+      best=gap;
+      spawn=position(p.zone,x,y,z,yaw,-.045);
+    }
+  }
+  if(!spawn)return;
+  Object.assign(p,spawn,{health:MAX_HEALTH,respawnAt:0,shieldUntil:world.time+2});
+}
+
 export function target(world,p,touch=false) {
   const level=areaFor(world.level,p);
   const {eye,dir}=viewpoint(level,p);
@@ -471,14 +512,14 @@ export function target(world,p,touch=false) {
       nearby={kind,id,end:[x,y,z]};
     }
   }
-  if (p.zone==='park') {
+  if(world.mode==='versus') {
+    for (const q of world.players) {
+      if(!opponent(world,p,q)||q.car>=0)continue;
+      for(const h of [.39,1.02,1.59])consider('player',q.id,q.x,q.y,q.z+h,.35);
+    }
+  } else if (p.zone==='park') {
     for(const b of world.bots)if(!b.tagged)consider('bot',b.id,b.x,b.y,b.z,.43);
     for(const b of level.pigeons)if(!flying(world,b.id))consider('bird',b.id,b.x,b.y,b.z+.158,.196);
-  } else if(world.mode==='versus') {
-    for (const q of world.players) {
-      if(q===p || q.away || q.zone!=='sky'||world.time<q.shieldUntil)continue;
-      for(const h of [.46,1.02,1.49])consider('player',q.id,q.x,q.y,q.z+h,.32);
-    }
   }
   return picked??nearby??{kind:'miss',id:null,end:eye.map((v,i)=>v+dir[i]*distance)};
 }
@@ -501,7 +542,7 @@ function clearDoor(level,car,x,y,z) {
 }
 
 export function carAt(world,p) {
-  if(p.zone!=='park'||!p.grounded||p.car>=0)return -1;
+  if(p.zone!=='park'||!p.grounded||p.car>=0||p.respawnAt)return -1;
   let best=-1,range=Infinity;
   for(const [id,car] of world.cars.entries()) {
     if(abs(car.z-p.z)>.85||!overlapsCircle(car,p.x,p.y,1.45)||world.players.some(q=>q.car===id))continue;
@@ -514,7 +555,7 @@ export function carAt(world,p) {
 }
 
 function pedestrianAt(world,x,y,except) {
-  return world.players.some(q=>q!==except && q.zone==='park' && q.car<0 && hypot(q.x-x,q.y-y)<2*radius);
+  return world.players.some(q=>q!==except && !q.respawnAt && q.zone==='park' && q.car<0 && hypot(q.x-x,q.y-y)<2*radius);
 }
 
 function exitCar(world,p) {
@@ -642,7 +683,12 @@ export function tick(world,inputs,dt=STEP) {
   if(world.mode==='coop')animateDrones(world);
   for (const p of world.players) {
     const input=inputs.get(p.id);
-    if (!input)continue;
+    if(p.respawnAt) {
+      if(world.time>=p.respawnAt && !p.away)respawn(world,p);
+      if(input)Object.assign(input,emptyInput(p.yaw,p.pitch));
+      continue;
+    }
+    if (!input||p.away)continue;
     if(input.use)interact(world,p,input,events);
     if(p.car>=0)drive(world,p,input,dt);
     else move(areaFor(world.level,p),p,input,dt);
@@ -651,11 +697,12 @@ export function tick(world,inputs,dt=STEP) {
   if(world.mode==='solo')moveRivals(world,dt);
   for (const p of world.players) {
     const input=inputs.get(p.id);
-    if (!input||p.car>=0||world.mode==='explore')continue;
+    if (!input||p.away||p.respawnAt||p.car>=0||world.mode==='explore')continue;
     if (!input.draw) input.tap=false;
     if (p.draw<1 || p.cooldown>0 || !(input.tap||input.fire))continue;
     input.tap=false;
     p.cooldown=PULSE_INTERVAL;
+    if(world.mode==='versus')p.shieldUntil=0;
     const hit=target(world,p,input.touch);
     events.push({type:'pulse',round:world.round,player:p.id,zone:p.zone,kind:hit.kind,
       hit:hit.id,end:hit.end,time:world.time});
@@ -663,10 +710,7 @@ export function tick(world,inputs,dt=STEP) {
       world.flights[hit.id]=world.time;
     } else if (hit.kind==='player') {
       const other=world.players.find(q=>q.id===hit.id);
-      other.shieldUntil=world.time+1.75;
-      if(++p.tags===VERSUS_GOAL) {
-        world.done=true;world.winner={id:p.id,name:p.name,slot:p.slot};
-      }
+      damage(world,p,other,25,'pulse',events);
     } else if (hit.kind==='bot') {
       world.bots[hit.id].tagged=true;
       p.tags++;

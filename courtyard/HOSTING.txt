@@ -72,7 +72,10 @@ The six mint lift arches open into furnished, imaginary apartments above
 Sky Court. Use Q at any lift to return to its corresponding park entrance.
 Free walk has no light-tag gameplay.
 
-Versus starts in Sky Court. Only in that arena can you tag other players.
-First to seven wins. Each player has a short shield after being tagged.
+Versus is players only, with no bot targets. Start in Sky Court and use
+the lifts to reach the park. Hits in either area cost health. At zero HP
+you are knocked out and come back in the same area after 2.5 seconds.
+Your respawn shield lasts two seconds or until you fire. Each knockout
+earns one point. The first player to seven KOs wins.
 Only the room host restarts a completed round. If the host leaves, the
 longest-connected player takes over. Rejoin with the same invitation.

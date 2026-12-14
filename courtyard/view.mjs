@@ -301,8 +301,9 @@ function actor(scene,template,p,own) {
   let last=-1;
   function repaint(p,world,firstPerson,distance) {
     const area=areaFor(world.level,p);
-    root.visible=!firstPerson;
-    avatar.visible=shadow.visible=p.car<0;
+    root.visible=!firstPerson&&!p.respawnAt&&!p.away;
+    avatar.visible=shadow.visible=p.car<0&&!p.respawnAt&&!p.away;
+    if(p.respawnAt||p.away)return;
     root.position.set(p.x,p.z,-p.y);
     root.rotation.y=PI-p.heading;
     if(nameplate) {
@@ -524,7 +525,7 @@ export async function makeView(canvas,progress) {
       timer.scale.setScalar((mark.end-world.time)/(mark.end-mark.start));
     }
     for(const obj of bots)if(obj)obj.body.visible=obj.ground.visible=false;
-    for (const bot of world.bots) {
+    if(world.mode!=='versus')for (const bot of world.bots) {
       const obj=bots[bot.id]??=drone(scene);
       obj.body.visible=obj.ground.visible=me.zone==='park'&&!bot.tagged&&!home&&!explore;
       if(!obj.body.visible)continue;
@@ -545,5 +546,6 @@ export async function makeView(canvas,progress) {
     effects(dt,me.zone);
     renderer.render(scene,camera);
   }
-  return {draw,pulse,rivalPulse:event=>launch(event,0xff4936,vec(...event.from))};
+  return {draw,pulse,rivalPulse:event=>launch(event,0xff4936,vec(...event.from)),
+    knockout:event=>launch(event,0xffbd42,vec(...event.end).add(new T.Vector3(0,1.3,0)))};
 }

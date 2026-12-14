@@ -50,6 +50,7 @@
     <div id="shade"></div>
     <div class="topLeft">
       <div class="mission"><svg><use id="taskSvg" href="#pulse"/></svg><div><small id="objective">Bots tagged</small><strong id="score">0 / 10</strong></div><div id="team" hidden></div></div>
+      <div id="health" role="meter" aria-label="Health" aria-valuemin="0" hidden><b id="hp"></b> HP<span><i id="hpFill"></i></span></div>
       <div id="shield" role="meter" aria-label="Shield" aria-valuemin="0" hidden><svg><use href="#shieldIcon"/></svg>Shield<span id="cells"></span></div>
       <div id="dash" hidden><span id="gear">P</span><b id="speed">0</b> km/h</div>
       <div id="rush" role="status" hidden><svg><use href="#chevrons"/></svg> Rush <span><i id="rushTime"></i></span></div>
@@ -61,6 +62,7 @@
       <button id="pause" aria-label="Pause" title="Pause (P)"><svg><use href="#pauseicon"/></svg></button>
     </div>
     <div id="cross" hidden><i></i><i></i><i></i><i></i></div>
+    <div id="out" role="status" hidden><strong>Knocked out</strong><span id="respawn"></span></div>
     <div id="warning" role="status" hidden><svg id="direction" viewBox="0 0 20 20"><path fill="currentColor" stroke="none" d="M10 1 18 18 10 14 2 18Z"/></svg><strong id="alertText">Dodge!</strong><i id="countdown"></i></div>
     <div id="hit" hidden><svg viewBox="0 0 40 40"><path d="M4 4l9 9m14 14 9 9M36 4l-9 9M13 27l-9 9"/></svg></div>
     <canvas id="radar" width="260" height="260" aria-label="Radar. Gold dots are bots, white cars are available, mint arrows are speed pads and diamonds are lifts."></canvas>
@@ -83,7 +85,7 @@
       <fieldset id="rules">
         <legend>Game mode</legend>
         <label><input type="radio" name="rules" value="coop" checked><span><b>Co-op</b>Tag any 10 bots in the park and streets.</span></label>
-        <label><input type="radio" name="rules" value="versus"><span><b>Versus</b>Tag friends across Sky Court. First to 7 wins.</span></label>
+        <label><input type="radio" name="rules" value="versus"><span><b>Versus</b>Players only. First to 7 KOs in the park or Sky Court wins.</span></label>
       </fieldset>
       <label for="name">Display name</label>
       <input id="name" type="text" maxlength="18" autocomplete="off" placeholder="Earl" dir="auto">

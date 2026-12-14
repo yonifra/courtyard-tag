@@ -110,7 +110,10 @@ class Park {
 
 async function participant(t,tag,{offline=false,localTLS=false,touch=false}={}) {
   const browser=await launch();
-  t.after(()=>browser.close());
+  t.after(async()=>{
+    try {await Promise.all(browser.contexts().map(context=>context.close()));}
+    finally {await browser.close();}
+  });
   const context=await browser.newContext({isMobile:touch,hasTouch:touch,
     viewport:touch?{width:844,height:390}:offline?{width:1366,height:768}:{width:900,height:555},
     offline,ignoreHTTPSErrors:localTLS});
@@ -344,24 +347,42 @@ test('the unzipped private host synchronizes four separate Chrome players', {tim
       await p.join(['Noa','Lee','Gali'][i]);
     }));
     await Promise.all(all.map(p=>p.team()));
+    for(const p of all) {
+      assert.equal(p.state.mode,'versus');
+      assert.deepEqual(p.state.bots,[]);
+      assert.equal(await p.page.getByRole('meter',{name:'Health'}).count(),1);
+    }
     await host.snap('loft');
     await host.turn(-109,-2);
+    await host.page.keyboard.press('f');
+    await Promise.all(all.map(p=>p.reached(()=>p.state.players.some(q=>q.health<100))));
+    const victim=all.find(p=>p.id===host.state.players.find(q=>q.health<100).id);
+    const hp=victim.page.getByRole('meter',{name:'Health'});
+    await hp.and(victim.page.locator('[aria-valuenow]:not([aria-valuenow="100"])')).waitFor();
+    assert.equal(host.state.players[0].tags,0);
     await host.page.keyboard.down('f');
-    await Promise.all(all.map(p=>p.reached(()=>p.frames.some(e=>e.kind==='player'&&e.player===host.id))));
+    await Promise.all(all.map(p=>p.reached(()=>p.state.players.some(q=>q.id===victim.id && q.health===0))));
     await host.page.keyboard.up('f');
+    await victim.page.getByText('Knocked out',{exact:true}).waitFor();
+    await victim.snap('knockout');
     await host.page.getByText('1 / 7',{exact:true}).waitFor();
     await host.snap('versus');
+    await Promise.all(all.map(p=>p.reached(()=>p.state.players.every(q=>q.health===100))));
+    await victim.page.getByText('Knocked out',{exact:true}).waitFor({state:'hidden'});
+    assert.equal(await hp.getAttribute('aria-valuenow'),'100');
     await host.page.keyboard.down('s');
     await host.page.getByRole('button',{name:/Return to park/}).waitFor();
     await host.page.keyboard.up('s');
     await host.page.keyboard.press('q');
     await Promise.all(all.map(p=>p.reached(()=>p.state.players.some(q=>q.id===host.id&&q.zone==='park'))));
+    assert.ok(all.every(p=>p.state.bots.length===0 && p.state.players[0].tags===1));
     await host.page.getByRole('button',{name:/Enter loft/}).waitFor();
     await host.reached(()=>host.state.time>host.state.players.find(p=>p.id===host.id).travelUntil);
     await host.page.keyboard.press('q');
     await Promise.all(all.map(p=>p.reached(()=>p.state.players.every(q=>q.zone==='sky'))));
+    await Promise.all(all.map(p=>p.leave()));
     for (const p of all)assert.deepEqual(p.errors,[]);
-    console.log('Versus across apartments, lift exit and re-entry reached all four browsers.');
+    console.log('Versus health, knockout, respawn and lift travel reached all four browsers.');
   } finally {await Promise.all(all.map(p=>p.trace()));}
 });
 
