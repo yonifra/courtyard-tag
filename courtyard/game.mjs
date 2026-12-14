@@ -507,7 +507,6 @@ window.addEventListener('hashchange',()=>{
 $('invite').onclick=showInvite;
 $('copy').onclick=copyInvite;
 $('nativeShare').onclick=shareInvite;
-$('use').onclick=interact;
 $('pause').onclick=controls;
 $('resume').onclick=resume;
 $('back').onclick=back;
@@ -545,10 +544,22 @@ function updateFocus() {
   sendControls();
 }
 
-$('focus').onclick=()=>{
+// A second thumb gets pointer events but no click while the movement pad is held.
+function actionButton(key,press) {
+  const button=$(key);
+  button.onpointerdown=e=>{
+    if(!active()||e.button!==0)return;
+    e.preventDefault();
+    press();
+  };
+  button.onclick=e=>{if(active()&&e.detail===0&&!e.pointerType)press();};
+}
+
+actionButton('use',interact);
+actionButton('focus',()=>{
   touchFocus=!touchFocus;
   updateFocus();
-};
+});
 
 function trigger() {
   if(!active()||mode==='explore'||me().car>=0)return;
@@ -580,10 +591,10 @@ function look(x,y,amount) {
   input.pitch=clamp(input.pitch-y*amount,-1.12,1.09);
 }
 
-$('equip').onclick=()=>{
+actionButton('equip',()=>{
   equip();
   canvas.focus({preventScroll:true});
-};
+});
 window.addEventListener('keydown',e=>{
   if(e.metaKey||e.ctrlKey||e.altKey||mode==='menu')return;
   if(e.code==='KeyP'&&!e.repeat){
@@ -685,12 +696,9 @@ $('brake').onpointerdown=e=>{
   $('brake').setPointerCapture(e.pointerId);
   readControls(0,true);
 };
-function jump() {
-  if(!active())return;
+actionButton('jump',()=>{
   input.jump=true;sendControls();
-}
-$('jump').onpointerdown=jump;
-$('jump').onclick=e=>{if(e.detail===0 && !e.pointerType)jump();};
+});
 function lift(e) {
   if(e.pointerId===lookPointer?.id)lookPointer=null;
   const stickUp=e.pointerId===walkPointer,fireUp=e.pointerId===firePointer?.id,brakeUp=e.pointerId===brakePointer;
