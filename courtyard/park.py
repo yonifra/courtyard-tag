@@ -315,12 +315,14 @@ def ramp(x,y,w,d,z,h,color='DDD5BF'):
 
 
 def steps(x,y,w,n,going,rise,level=0):
+    # Walk on the line through the tread centers, including the half-step onto each landing.
+    ground_rect(x,y+going*(n-1)/2,w,going*n,level+rise*n/2,rise/going)
+    ground_rect(x,y+going*(n-.25),w,going/2,level+rise*n)
     for i in range(n):
         z=level+rise*(i+1)
         cy=y+going*(i+.5)
         box((x,cy,(z-.04)/2),(w,going,z+.04),'E7DFCA','aggregate')
         box((x,cy-going*.5+.02,z-.021),(w+.011,.072,.042),'EBE1C7','lime')
-        ground_rect(x,cy,w,going,z)
 
 
 def rail(a,b,h=.94,rows=2,mat='F5F2E7',width=.041):

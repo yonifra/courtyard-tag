@@ -6,7 +6,7 @@ import WebSocket from 'ws';
 import ground from './.build/ground.json' with {type:'json'};
 import {gameServer} from './rooms.mjs';
 import {levelFrom, addPlayer, emptyInput, move, createWorld, elevation, target, tick, STEP, PROTOCOL,
-  doorAt, restart, VERSUS_GOAL, flying, BIRD_FLIGHT, RUN_SPEED, TARGET_COUNT} from './world.mjs';
+  doorAt, restart, VERSUS_GOAL, flying, BIRD_FLIGHT, RUN_SPEED, TARGET_COUNT, viewpoint} from './world.mjs';
 import {pigeonPose} from './motion.mjs';
 
 const level=levelFrom(ground);
@@ -35,6 +35,35 @@ test('paths, mound, stairs, landing, solid walls and access ramp share the walk 
   assert.ok(p.z>1.51);
   walk(5,-10.56,Math.PI,.9);
   assert.ok(p.y> -11.77*1.4);
+});
+
+// AC: Descending a flight of stairs should not jolt the player or the camera at each riser.
+// Behavior: Walk down the outdoor and gallery steps → stay grounded with a smooth descent to street level.
+// @category: core-functionality
+// @dependency: exported geometry, camera, shared simulation
+// @complexity: medium
+// ROI: 10
+test('descending stair flights does not introduce vertical steps or repeated camera jolts',()=>{
+  for(const [area,x,y,yaw,seconds] of [
+    [level,40.25,-7,Math.PI,1.95],[level,13.825,-17.1,0,1.65],
+    [level.court,18.335,9,Math.PI,3.9],[level.court,-18.335,-9,0,3.9]
+  ]) {
+    const p=addPlayer(createWorld(level),'p','Earl'),input={...emptyInput(yaw),forward:1};
+    const z=elevation(area,x,y);
+    assert.ok(z>.6);
+    Object.assign(p,{x,y,yaw,heading:yaw,z,viewZ:z,zone:area===level?'park':'sky'});
+    let last=0;
+    for(let j=0;j<seconds/STEP;j++){
+      const eye=viewpoint(area,p).eye[2],height=p.z;
+      move(area,p,input,STEP);
+      const delta=viewpoint(area,p).eye[2]-eye;
+      assert.ok(p.grounded && !p.land);
+      assert.ok(Math.abs(delta-last)<.008,`Camera jolted at ${x},${p.y}: ${delta-last}`);
+      assert.ok(Math.abs(height-p.z)<.025,`Abrupt height change: ${height-p.z}`);
+      last=delta;
+    }
+    assert.equal(p.z,0);
+  }
 });
 
 // AC: The new streets form an unbroken circuit, including the raised shortcuts.
