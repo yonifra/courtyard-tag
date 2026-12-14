@@ -629,8 +629,10 @@ test('the split release keeps invitations on the website and recovers four WSS p
     await Promise.all(guests.map(async p=>{await p.open(link);await p.join(p.label);}));
     await Promise.all(all.map(p=>p.team()));
     const ids=all.map(p=>p.id);
-    await host.page.keyboard.press('f');
+    // The first drone can move off the reticle while the three browsers are loading.
+    await host.page.keyboard.down('f');
     await Promise.all(all.map(p=>p.reached(()=>p.state.players[0].tags===1)));
+    await host.page.keyboard.up('f');
     drop();
     await Promise.all(all.map(p=>p.reached(()=>p.welcomes===2&&p.state?.players.every(q=>!q.away))));
     await Promise.all(all.map(p=>p.team()));
