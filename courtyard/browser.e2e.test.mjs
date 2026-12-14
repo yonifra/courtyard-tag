@@ -299,6 +299,48 @@ test('the unzipped private host synchronizes four separate Chrome players', {tim
   } finally {await Promise.all(all.map(p=>p.trace()));}
 });
 
+// AC: Players can hold focus while firing and release the buttons in either order.
+// Behavior: Hold either mouse button → press the other → pulse without dropping focus or sticking on.
+// @category: e2e
+// @dependency: full-system
+// @complexity: medium
+// ROI: 10
+test('mouse focus and pulse are independent, including the second held button',{timeout:90000},async t=>{
+  const p=await participant(t,'focused');
+  try {
+    await p.open(await startPackage(t));
+    await p.button('Create room').click();
+    await p.join('Earl');
+    await p.button('Enter park').click();
+    const mouse=p.page.mouse;
+    await mouse.move(450,278);
+    await mouse.down({button:'right'});
+    await p.reached(()=>p.state.players[0].focus===1);
+    const start=p.state.time;
+    await mouse.down({button:'left'});
+    await p.reached(()=>p.state.time>start+.55);
+    assert.ok(p.frames.length>=2,'No sustained pulses while holding right click');
+    assert.equal(p.state.players[0].focus,1);
+    await mouse.up({button:'left'});
+    await p.reached(()=>p.state.players[0].cooldown===0);
+    const count=p.frames.length,stop=p.state.time;
+    await p.reached(()=>p.state.time>stop+.3);
+    assert.equal(p.frames.length,count);
+    assert.equal(p.state.players[0].focus,1);
+    await mouse.up({button:'right'});
+    await p.reached(()=>p.state.players[0].focus===0);
+    await mouse.down({button:'left'});
+    await mouse.down({button:'right'});
+    await p.reached(()=>p.state.players[0].focus===1 && p.frames.length>count);
+    await mouse.up({button:'right'});
+    await p.reached(()=>p.state.players[0].focus===0);
+    const unzoomed=p.frames.length;
+    await p.reached(()=>p.frames.length>unzoomed);
+    await mouse.up({button:'left'});
+    assert.deepEqual(p.errors,[]);
+  } finally {await p.trace();}
+});
+
 // AC: A player can sprint, aim and pulse with two thumbs, then release outside the button.
 // Behavior: Hold both touch pads → drag across the viewport → release and confirm the room stops firing.
 // @category: e2e
@@ -334,8 +376,15 @@ test('touch players steer pulses without giving up the movement pad', {timeout:1
     await p.reached(()=>p.state.time>stopped+.4);
     assert.equal(p.frames.length,count);
     await p.resize(390,844);
+    const focus=p.button('Focus');
+    assert.equal(await focus.count(),1,'A touch player needs a focus control');
+    await focus.tap();
+    await p.reached(()=>p.state.players[0].focus===1);
     await p.button('Pulse').tap();
     await p.reached(()=>p.frames.length===count+1);
+    assert.equal(p.state.players[0].focus,1);
+    await focus.tap();
+    await p.reached(()=>p.state.players[0].focus===0);
     assert.deepEqual(p.errors,[]);
   } finally {await p.trace();}
 });

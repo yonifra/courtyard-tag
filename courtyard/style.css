@@ -151,7 +151,7 @@ dt{color:#bdcfc6}
   .topRight{right:var(--right);top:max(12px,env(safe-area-inset-top))}
   #mobile button,#pad{position:absolute;touch-action:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
   #mobile button{padding:0}
-  #pad,#fire,#jump{border-radius:50%;background:#10232380;border:2px solid #fff9}
+  #pad,#fire,#jump,#focus{border-radius:50%;background:#10232380;border:2px solid #fff9}
   #pad{left:var(--left);bottom:var(--bottom);width:108px;height:108px;display:grid;place-items:center}
   #pad svg{position:absolute;top:4px;opacity:.9}
   #pad i{display:block;background:#fff9;width:42px;height:42px;border-radius:50%}
@@ -161,6 +161,8 @@ dt{color:#bdcfc6}
   #fire.held{background:var(--teal);border-color:var(--cream)}
   #fire.held svg{transform:scale(.87)}
   #jump{right:calc(var(--right) + var(--pulse) + 12px);bottom:calc(var(--bottom) + 8px);width:56px;height:56px;font-size:24px}
+  #focus{right:calc(var(--right) + var(--pulse) + 12px);bottom:calc(var(--bottom) + 76px);width:52px;height:52px;font-size:20px;background:#102323cf}
+  #focus[aria-pressed="true"]{background:var(--teal);border-color:var(--cream);color:var(--deep)}
   #equip{bottom:calc(var(--bottom) + var(--pulse) + 12px);right:var(--right);min-height:44px;font-size:13px}
   #use{bottom:32%;padding:0 10px;font-size:13px}
   kbd,#tip,#invite span{display:none}

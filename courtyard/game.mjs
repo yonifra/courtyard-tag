@@ -20,7 +20,7 @@ const radar=$('radar').getContext('2d');
 let view,world,mode='menu',panel='',id='solo',socket,latest,previousRound=0;
 let rejoin,retryTimer,rejoinUntil;
 let input=emptyInput(),pending=0,lookPointer,walkPointer,padX=0,padY=0;
-let mouseFire=false,firePointer,onlineFrame=0,tipUntil=0,hitUntil=0,noticeUntil=0;
+let mouseFire=false,mouseFocus=false,touchFocus=false,firePointer,onlineFrame=0,tipUntil=0,hitUntil=0,noticeUntil=0;
 let roster='',inviteLink='',sound=true,audio=null,locked=false;
 let footstep=0,previousZone='',lastRush=0,seenDone=false,finishTime=0;
 const me=()=>world.players.find(p=>p.id===id);
@@ -88,7 +88,7 @@ function neutral() {
   keys.clear();
   padX=padY=0;
   lookPointer=walkPointer=firePointer=null;
-  mouseFire=false;
+  mouseFire=mouseFocus=touchFocus=false;
   $('fire').classList.remove('held');
   $('pad').classList.remove('sprint');
   input={...emptyInput(input.yaw,input.pitch),draw:input.draw};
@@ -153,7 +153,7 @@ function begin() {
   footstep=0;lastRush=0;
   show('menu',false);show('hud',true);show('notice',false);
   show('invite',mode==='online');show('team',mode==='online');
-  show('equip',mode!=='explore');show('fire',mode!=='explore');
+  show('equip',mode!=='explore');show('fire',mode!=='explore');show('focus',mode!=='explore');
   show('players',mode==='online');
   $('taskSvg').setAttribute('href',mode==='explore'?'#walk':'#pulse');
   tipUntil=performance.now()+7400;
@@ -474,10 +474,23 @@ dialog.addEventListener('cancel',e=>{
 
 function equip() {
   if(!active()||mode==='explore')return;
+  mouseFocus=touchFocus=false;
   input.draw=!input.draw;input.tap=input.fire=input.focus=false;
   chirp(377,input.draw?664:168,.144,.04);
   sendControls();
 }
+
+function updateFocus() {
+  if(!active()||mode==='explore')return;
+  input.focus=mouseFocus||touchFocus||keys.has('KeyZ');
+  if(input.focus)input.draw=true;
+  sendControls();
+}
+
+$('focus').onclick=()=>{
+  touchFocus=!touchFocus;
+  updateFocus();
+};
 
 function trigger() {
   if(!active()||mode==='explore')return;
@@ -523,11 +536,12 @@ window.addEventListener('keydown',e=>{
   if(e.code==='KeyC')copyInvite();
   if(e.code==='KeyI')showInvite();
   if(e.code==='KeyQ')useLift();
-  if(e.code==='KeyZ'&&mode!=='explore'){input.draw=true;input.focus=true;}
+  if(e.code==='KeyZ')updateFocus();
 });
 window.addEventListener('keyup',e=>{
   keys.delete(e.code);
-  if(e.code==='KeyZ')input.focus=false;
+  if(e.code==='KeyZ')updateFocus();
+  if(e.code==='KeyF'&&active())readControls(0,true);
 });
 window.addEventListener('blur',()=>{if(active())neutral();});
 document.addEventListener('visibilitychange',()=>{
@@ -543,22 +557,30 @@ document.addEventListener('pointerlockchange',()=>{
 });
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
 canvas.addEventListener('pointerdown',e=>{
-  if(!active())return;
+  if(!active()||e.pointerType==='mouse')return;
+  e.preventDefault();
   unlockSound();
-  if(e.pointerType!=='mouse') {
-    canvas.setPointerCapture(e.pointerId);
-    lookPointer={id:e.pointerId,x:e.clientX,y:e.clientY};return;
-  }
+  canvas.setPointerCapture(e.pointerId);
+  lookPointer={id:e.pointerId,x:e.clientX,y:e.clientY};
+});
+// Pointer events report only the first button down and the last one up on a mouse.
+canvas.addEventListener('mousedown',e=>{
+  if(!active()||e.sourceCapabilities?.firesTouchEvents)return;
+  unlockSound();
   if(!locked)capture();
-  if(e.button===2&&mode!=='explore'){input.draw=true;input.focus=true;}
+  if(e.button===2){mouseFocus=true;updateFocus();}
   if(e.button===0){mouseFire=true;trigger();}
+});
+window.addEventListener('mouseup',e=>{
+  if(e.button===2&&mouseFocus){mouseFocus=false;updateFocus();}
+  if(e.button===0&&mouseFire){mouseFire=false;if(active())readControls(0,true);}
 });
 window.addEventListener('pointermove',e=>{
   if(!active())return;
   const pointer=e.pointerId===firePointer?.id?firePointer:lookPointer;
   if(pointer && e.pointerId===pointer.id) {
     const turning=pointer===firePointer ? .0048 : .0064;
-    look(e.clientX-pointer.x,e.clientY-pointer.y,turning);
+    look(e.clientX-pointer.x,e.clientY-pointer.y,turning*(input.focus?.57:1));
     pointer.x=e.clientX;pointer.y=e.clientY;
   } else if(e.pointerType==='mouse'&&(locked||(e.buttons&&e.target===canvas))) {
     look(e.movementX,e.movementY,input.focus?.0015:.00268);
@@ -602,8 +624,7 @@ function lift(e) {
     $('pad').classList.remove('sprint');
   }
   if(fireUp){firePointer=null;$('fire').classList.remove('held');}
-  if(e.pointerType==='mouse'&&e.button===0)mouseFire=false;
-  if(e.button===2)input.focus=false;
+  if(e.pointerType==='mouse' && e.type==='pointercancel')neutral();
   if((stickUp||fireUp)&&active())readControls(0,true);
 }
 window.addEventListener('pointerup',lift);
@@ -702,6 +723,7 @@ function hud(now) {
   show('use',atDoor);
   show('radar',mode!=='explore'||sky);
   text('equipLabel',input.draw?'Stow':'Draw');
+  if($('focus').getAttribute('aria-pressed')!==String(input.focus))$('focus').setAttribute('aria-pressed',String(input.focus));
   const reticle=mode!=='explore' && (touch.matches||input.draw||p.draw>.3);
   show('cross',reticle);
   if(reticle) {

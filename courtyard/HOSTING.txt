@@ -39,11 +39,12 @@ filesystem access. Rooms, names and scores exist in memory only. An empty
 room expires in two minutes. Restarting the server clears all invitations.
 
 Move WASD / run Shift / jump Space / look mouse or arrows
-Draw or stow E / pulse click or F / focus right mouse or Z
+Draw or stow E / pulse click or F / hold right mouse or Z to focus while firing
 Invite I / copy invite C / use a mint lift Q
 Menu P or Esc. In multiplayer, the menu does not pause other players.
 Touch: push the left pad farther to sprint. Swipe the view to look.
-Tap the gold button for one pulse or hold and drag it to aim and repeat
+Tap the viewfinder to toggle focus. Tap the gold button for one pulse
+or hold and drag it to aim and repeat
 while moving. Release anywhere to stop. The arrow button jumps.
 
 In solo and Co-op, tag any 10 of the 16 floating bots. The park has 10
