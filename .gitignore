@@ -1,0 +1,16 @@
+.DS_Store
+.impeccable/
+.railway/
+.vercel/
+.env
+.env.*
+*.pem
+*.key
+
+# Local artwork and packaged copies of the game
+/*.blend*
+/Earl_Vance_*.png
+/Giborei_Israel.html
+/Giborei_Israel_*.zip
+/Giborei_Israel_Host/
+/Giborei_Israel_Online/

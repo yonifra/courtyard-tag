@@ -1,0 +1,56 @@
+GIBOREI ISRAEL / COURTYARD TAG
+
+Solo or a walk: open Giborei_Israel.html in a current WebGL 2 browser.
+No installation, server, accounts or internet connection are needed for solo.
+
+Online with Vercel + Railway: use the separate Giborei_Israel_Online.zip.
+Its START-HERE.txt explains how to deploy the website and room service.
+The instructions below are for the self-hosted Giborei_Israel_Host.zip.
+
+Private multiplayer (up to four players, including the host)
+
+1. Unzip this folder. With Node.js 22 or later installed, open a terminal
+   in the unzipped folder and run:  node server.cjs
+   No npm install is needed. By default this only listens on this computer.
+2. Open http://127.0.0.1:8080 in your browser. Choose Create room, then
+   Co-op or Versus. Enter a display name, create the room and copy the link.
+   On this default address you can play in tabs on the same computer only.
+3. To invite others on a trusted LAN, stop the server with Ctrl+C and run:
+   node server.cjs --lan
+   Open the printed address for your Wi-Fi network on the host first.
+   Create the room there so the copied link points to the reachable address.
+   Use this only on a trusted network. HTTP is not encrypted.
+4. For different networks, place a single server behind your own HTTPS
+   reverse proxy. Forward / and the WebSocket upgrade on /play to the same
+   Node process, preserve Host and Origin, and set the external origin:
+   PUBLIC_ORIGIN=https://your-real-host.example node server.cjs
+   Open that HTTPS site (not a file or localhost) and create the room.
+   The proxy handles TLS; server.cjs listens on loopback by default.
+   The example hostname is a placeholder. Nothing is deployed for you.
+
+An invitation is a private bearer link. Anyone who receives it can join
+while a place is free. Do not post it publicly. The room code stays in the
+URL fragment and goes to the room server only over the game connection.
+There is no public room directory. This is invitation-only play, not a
+password-protected website: anyone who can reach the website can download
+the scenery and start their own room. For a private site restrict access
+at your own proxy or use a private network. No browser client receives
+filesystem access. Rooms, names and scores exist in memory only. An empty
+room expires in two minutes. Restarting the server clears all invitations.
+
+Move WASD / run Shift / jump Space / look mouse or arrows
+Draw or stow E / pulse click or F / focus right mouse or Z
+Invite I / copy invite C / use a mint lift Q
+Menu P or Esc. In multiplayer, the menu does not pause other players.
+Touch: left pad to move, drag the view to look, right buttons for actions.
+
+In solo and Co-op, tag all ten floating bots. Tagging any of the 16
+pigeons makes it fly a circuit and land again; these count separately.
+The six mint lift arches open into furnished, imaginary apartments above
+Sky Court. Use Q at any lift to return to its corresponding park entrance.
+Free walk has no light-tag gameplay.
+
+Versus starts in Sky Court. Only in that arena can you tag other players.
+First to seven wins. Each player has a short shield after being tagged.
+Only the room host restarts a completed round. If the host leaves, the
+longest-connected player takes over. Rejoin with the same invitation.

@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+  <meta name="theme-color" content="#0c201c">
+  <meta name="referrer" content="no-referrer">
+  <!-- ROOM SERVER -->
+  <link rel="icon" href="data:,">
+  <title>Giborei Israel • Courtyard Tag</title>
+  <style>/* CSS */</style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5 2.8v18.4L21 12Z"/></symbol>
+    <symbol id="people" viewBox="0 0 24 24"><circle cx="8.7" cy="8" r="3.7"/><path d="M2 20v-2a6.8 6.8 0 0 1 13.5 0v2M16 4.5a3.5 3.5 0 0 1 0 7m1.2 2.7c3.2 1 4.6 2.9 4.6 5.8"/></symbol>
+    <symbol id="pauseicon" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+    <symbol id="link" viewBox="0 0 24 24"><path d="m10 13.8 4-4m-5.6-.2 4-4a4.5 4.5 0 0 1 6.4 6.4l-3.5 3.5m.3-1.1-4 4a4.5 4.5 0 1 1-6.4-6.4l3.5-3.5"/></symbol>
+    <symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 5.3-8 12-8 12S4 15.3 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></symbol>
+    <symbol id="pulse" viewBox="0 0 24 24"><path d="M12 2v4m10 6h-4m-6 6v4M2 12h4"/><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2"/></symbol>
+    <symbol id="walk" viewBox="0 0 24 24"><path d="m3 21 6-6 1.8-6L6 10l-2 4m6.8-5L14 13l5 1M9 15l6 1 1 5"/><circle cx="13.5" cy="4.5" r="2"/></symbol>
+    <symbol id="music" viewBox="0 0 24 24"><path d="M3 10h4l5-5v14l-5-5H3Zm13-2q4 4 0 8m3-11q7 7 0 14"/></symbol>
+    <symbol id="lift" viewBox="0 0 24 24"><path d="M3 21V3h18v18M7 12l5-5 5 5M7 18l5-5 5 5"/></symbol>
+    <symbol id="bird" viewBox="0 0 24 24"><path d="M2 4q6 1 10 7 4-6 10-7-2 7-7 10l1 5-4-2-4 2 1-5Q4 11 2 4Z"/></symbol>
+  </svg>
+  <canvas id="view" tabindex="0" aria-label="Third-person view of the neighborhood park"></canvas>
+  <div id="loading" role="status">
+    <div class="emblem">GI<span>11</span></div>
+    <div class="track"><div id="progress"></div></div><span id="loadingText">Preparing the courtyard</span>
+  </div>
+  <main id="menu" hidden>
+    <header><div class="emblem">GI<span>11</span></div><span class="hairline"></span><span>Courtyard tag</span></header>
+    <div class="intro">
+      <h1>Giborei<br><em>Israel</em></h1>
+      <p>Tag the hovering bots, send the pigeons flying or step into a loft above Sky Court.</p>
+      <div class="buttons">
+        <button class="primary" id="solo"><svg><use href="#play"/></svg>Play solo</button>
+        <button id="group"><svg><use href="#people"/></svg><span id="groupName">Multiplayer</span></button>
+      </div>
+      <button class="textButton" id="explore"><svg><use href="#walk"/></svg>Explore the park</button>
+      <p id="homeError" class="error" role="alert" hidden></p>
+    </div>
+    <footer><span id="netMode">Offline</span><span class="rule"></span><button id="controls" class="textButton">Controls</button><div class="place"><svg><use href="#pin"/></svg> Kfar Saba <b>/</b> <bdi lang="he" dir="rtl">כפר סבא</bdi></div></footer>
+  </main>
+  <div id="hud" hidden>
+    <div id="shade"></div>
+    <div class="topLeft">
+      <div class="mission"><svg><use id="taskSvg" href="#pulse"/></svg><div><small id="objective">Bots tagged</small><strong id="score">0 / 10</strong></div><div id="team" hidden></div></div>
+      <div id="flock" hidden><svg><use href="#bird"/></svg><span id="birdCount"></span></div>
+      <ul id="players" aria-label="Players and tags"></ul>
+    </div>
+    <div class="topRight">
+      <button id="invite" aria-label="Invite friends" title="Invite friends (I)" hidden><svg><use href="#link"/></svg><span>Invite</span></button>
+      <button id="pause" aria-label="Pause" title="Pause (P)"><svg><use href="#pauseicon"/></svg></button>
+    </div>
+    <div id="cross" hidden><i></i><i></i><i></i><i></i></div>
+    <div id="hit" hidden><svg viewBox="0 0 40 40"><path d="M4 4l9 9m14 14 9 9M36 4l-9 9M13 27l-9 9"/></svg></div>
+    <canvas id="radar" width="260" height="260" aria-label="Radar. Gold dots are untagged bots."></canvas>
+    <button id="use" hidden><svg><use href="#lift"/></svg><span id="useLabel">Enter loft</span><kbd>Q</kbd></button>
+    <div id="tip"></div>
+    <button id="equip"><svg><use href="#pulse"/></svg><span id="equipLabel">Draw</span><kbd>E</kbd></button>
+    <div id="mobile">
+      <div id="pad"><i></i></div>
+      <button aria-label="Jump" id="jump"><svg viewBox="0 0 24 24"><path d="M4 11l8-8 8 8M12 4v15M4 21h16"/></svg></button>
+      <button aria-label="Pulse" id="fire"><svg><use href="#pulse"/></svg></button>
+    </div>
+  </div>
+  <div id="notice" role="status" hidden></div>
+  <dialog id="dialog" aria-labelledby="dialogTitle">
+    <h2 id="dialogTitle">Controls</h2>
+    <p id="message"></p>
+    <form id="enter" hidden>
+      <fieldset id="rules">
+        <legend>Game mode</legend>
+        <label><input type="radio" name="rules" value="coop" checked><span><b>Co-op</b>Tag 10 bots together in the park.</span></label>
+        <label><input type="radio" name="rules" value="versus"><span><b>Versus</b>Tag friends across Sky Court. First to 7 wins.</span></label>
+      </fieldset>
+      <label for="name">Display name</label>
+      <input id="name" type="text" maxlength="18" autocomplete="off" placeholder="Earl" dir="auto">
+      <div id="hostCodeField" hidden>
+        <label for="hostCode">Host code</label>
+        <input id="hostCode" type="password" maxlength="128" autocomplete="off">
+      </div>
+      <button type="submit" class="primary" id="connect">Create room</button>
+    </form>
+    <div id="offline" hidden>
+      <ol>
+        <li>Unzip <strong>Giborei_Israel_Host.zip</strong>.</li>
+        <li>In that folder, run <code>node server.cjs</code> with Node.js 22 or newer. For trusted Wi-Fi, use <code>node server.cjs --lan</code>.</li>
+        <li>Open the address it prints, choose <strong>Create room</strong> and send the private link.</li>
+      </ol>
+      <p>Already invited? Open the link in your browser. For different networks, see START-HERE.txt.</p>
+      <a href="http://127.0.0.1:8080/" target="_blank" rel="noopener noreferrer">Open local host on this computer</a>
+    </div>
+    <div id="share" hidden>
+      <label for="address">Private invitation</label>
+      <div class="shareLine"><input id="address" readonly><button id="copy">Copy link</button></div>
+      <button id="nativeShare" class="textButton" hidden>Share invitation…</button>
+      <p id="scope"></p>
+    </div>
+    <p class="error" id="problem" role="alert" hidden></p>
+    <div id="keymap" hidden>
+      <dl>
+        <dt>Move · run · jump</dt><dd>WASD · Shift · Space</dd>
+        <dt>Look around</dt><dd>Mouse or arrows</dd>
+        <dt>Draw or stow</dt><dd>E</dd>
+        <dt>Light pulse</dt><dd>Click or F</dd>
+        <dt>Focus</dt><dd>Right click or Z</dd>
+        <dt>Use mint lift</dt><dd>Q</dd>
+        <dt id="copyHint">Invite · copy link</dt><dd id="copyKey">I · C</dd>
+        <dt>Menu</dt><dd>P or Esc</dd>
+      </dl>
+      <p class="touchHint">Touch: move with the left pad, drag the view to look and use the right buttons to jump or tag.</p>
+      <button id="audio" class="textButton" aria-pressed="true"><svg><use href="#music"/></svg><span>Sound on</span></button>
+    </div>
+    <div class="bottom">
+      <button id="resume" class="primary" hidden>Resume</button>
+      <button id="again" class="primary" hidden>Play again</button>
+      <button id="back">Back</button>
+    </div>
+  </dialog>
+  <noscript>This browser game requires JavaScript and WebGL 2.</noscript>
+  <!-- DATA -->
+  <script>/* PLAY */</script>
+</body>
+</html>

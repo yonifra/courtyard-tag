@@ -1,0 +1,54 @@
+GIBOREI ISRAEL / COURTYARD TAG - ONLINE
+
+Unzip Giborei_Israel_Online.zip. Deploy the two folders separately.
+Do not upload the whole ZIP, your project workspace, or the source photos.
+No Git repository, Blender build or database is needed on either platform.
+These steps publish the website and start a potentially billable service.
+With Node.js 22+ installed, install any missing CLIs and sign in:
+  npm install -g vercel @railway/cli
+  vercel login
+  railway login
+
+1. Choose the permanent game website address on Vercel.
+   From the extracted vercel/ directory, use `vercel link` to create or
+   select the project. Use its production domain or your custom domain,
+   not a preview URL. Keep the project root at the top of this directory.
+
+2. Create a Railway web service in an empty project. Use one replica in
+   one region near your players (try Amsterdam for Israel). Leave Serverless
+   off for an always-on service. Set the deployment health check to /healthz.
+   Set this service variable to your actual Vercel website origin:
+     PUBLIC_ORIGIN=https://your-game.vercel.app
+   To restrict room creation, set ROOM_HOST_CODE on Railway only. Choose
+   a random private code (12-128 characters). Only hosts need it. Leave
+   the variable unset only if any website visitor may create rooms.
+   Never put the code in Vercel, a client build, or an invitation.
+   From the extracted railway/ directory, run `railway link`, select the
+   service, then run `railway up`. Railpack detects Node.js and starts the
+   bundled room server with npm start. Let Railway supply PORT.
+   Run `railway domain` or generate a public domain in Networking.
+   Its HTTPS /healthz address should return "ok". A 404 at / is intentional.
+
+3. On Vercel, set this Production build variable to the Railway origin:
+     RAILWAY_ORIGIN=https://your-service.up.railway.app
+   Use your actual HTTPS address, not a path, token, or wss:// URL.
+   From vercel/ run `vercel deploy --prod`. The included vercel.json runs
+   node web.mjs and serves just public/index.html. Rebuild the website
+   whenever the Railway address changes. If the website address changes,
+   update PUBLIC_ORIGIN and restart the service between matches.
+
+4. Open the production Vercel site, choose Create room, then Co-op or
+   Versus. Enter the host code if prompted. Share the complete invitation
+   privately with up to three guests. They need only the link.
+   The link is for the Vercel site. Browsers connect to Railway over WSS.
+   Solo and free walk do not contact Railway. The separate standalone
+   Giborei_Israel.html still works offline.
+
+Anyone with an invitation can use an available place. Invitations and host
+codes do not restrict downloads of the public website. Keep the tab open
+after a network drop: it retries automatically and the server holds the
+seat and score for 20 seconds. Leaving normally releases it immediately.
+Empty rooms expire after two minutes. Server restarts and deploys clear
+all rooms, scores and invitations.
+Deploy both folders from the same release, between matches. To roll back,
+redeploy both from the previous ZIP. Keep only one active room server.

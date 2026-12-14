@@ -1,0 +1,725 @@
+import ground from './.build/ground.json';
+import {addPlayer, areaFor, CAPACITY, clamp, COLORS, createWorld, doorAt, emptyInput, levelFrom,
+  PROTOCOL, REJOIN_GRACE_MS, restart, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL} from './world.mjs';
+import {makeView} from './view.mjs';
+
+const $=id=>document.getElementById(id);
+const show=(id,visible)=>{$(id).hidden=!visible;};
+function text(id,s) {
+  if ($(id).textContent!==s)$(id).textContent=s;
+}
+const canvas=$('view'),dialog=$('dialog');
+const hosted=/^https?:$/.test(location.protocol);
+const roomServer=document.querySelector('meta[name="room-server"]')?.content;
+const roomInLink=()=>new URLSearchParams(location.hash.slice(1)).get('room');
+const ruleInLink=()=>new URLSearchParams(location.hash.slice(1)).get('mode')==='versus'?'versus':'coop';
+const level=levelFrom(ground);
+const touch=matchMedia('(pointer:coarse)');
+const keys=new Set();
+const radar=$('radar').getContext('2d');
+let view,world,mode='menu',panel='',id='solo',socket,latest,previousRound=0;
+let rejoin,retryTimer,rejoinUntil;
+let input=emptyInput(),pending=0,lookPointer,walkPointer,padX=0,padY=0;
+let mouseFire=false,touchFire=false,onlineFrame=0,tipUntil=0,hitUntil=0,noticeUntil=0;
+let roster='',inviteLink='',sound=true,audio=null,locked=false;
+let footstep=0,previousZone='',seenDone=false,finishTime=0;
+const me=()=>world.players.find(p=>p.id===id);
+const active=()=>mode!=='menu'&&!dialog.open&&!world.done;
+
+function toast(message) {
+  text('notice',message);
+  show('notice',true);
+  noticeUntil=performance.now()+2450;
+}
+
+function unlockSound() {
+  if (!sound || !window.AudioContext)return;
+  audio??=new AudioContext();
+  if (audio.state==='suspended')audio.resume();
+}
+
+function chirp(start,end,time,volume) {
+  if (!sound || audio?.state!=='running')return;
+  const wave=audio.createOscillator(),gain=audio.createGain(),now=audio.currentTime;
+  wave.type='sine';
+  wave.frequency.setValueAtTime(start,now);
+  wave.frequency.exponentialRampToValueAtTime(end,now+time);
+  gain.gain.setValueAtTime(.001,now);
+  gain.gain.linearRampToValueAtTime(volume,now+.012);
+  gain.gain.exponentialRampToValueAtTime(.0001,now+time);
+  wave.connect(gain).connect(audio.destination);
+  wave.start();wave.stop(now+time+.01);
+}
+
+function flutter() {
+  if (!sound || audio?.state!=='running')return;
+  const now=audio.currentTime;
+  const data=audio.createBuffer(1,Math.ceil(audio.sampleRate*.46),audio.sampleRate);
+  const a=data.getChannelData(0);
+  for (let i=0;i<a.length;i++) {
+    const t=i/audio.sampleRate;
+    a[i]=(Math.random()-.5)*.12*Math.sin(t*25)**6*Math.exp(-t*3.2);
+  }
+  const source=audio.createBufferSource(),filter=audio.createBiquadFilter();
+  source.buffer=data;filter.type='bandpass';filter.frequency.value=960;
+  source.connect(filter).connect(audio.destination);
+  source.start(now);
+}
+
+function feedback(p) {
+  if(p.zone!==previousZone) {
+    previousZone=p.zone;
+    footstep=Math.floor(2*p.stride);
+    toast(p.zone==='sky'?'Sky Court  ·  Apartment gallery':'Back in the park');
+    chirp(343,713,.23,.047);
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+      canvas.animate([{filter:'brightness(1.46)'},{filter:'brightness(1)'}],{duration:293,easing:'ease-out'});
+  }
+  const beat=Math.floor(2*p.stride);
+  if(footstep!==beat) {
+    footstep=beat;
+    if(p.speed>.55 && p.grounded)chirp(beat%2?116:122,51,.091,.032+.002*p.speed);
+  }
+}
+
+function neutral() {
+  keys.clear();
+  padX=padY=0;
+  lookPointer=walkPointer=null;
+  mouseFire=touchFire=false;
+  input={...emptyInput(input.yaw,input.pitch),draw:input.draw};
+  $('pad').firstElementChild.style.transform='';
+  sendControls();
+}
+
+function release() {
+  locked=false;
+  if(document.pointerLockElement)document.exitPointerLock();
+}
+
+function capture() {
+  canvas.focus({preventScroll:true});
+  if(touch.matches||!canvas.requestPointerLock||document.pointerLockElement)return;
+  const acquisition=canvas.requestPointerLock();
+  acquisition?.catch(()=>toast('Drag to look, or use the arrow keys.'));
+}
+
+function modal(which,title,description,items) {
+  panel=which;
+  neutral();
+  release();
+  text('dialogTitle',title);
+  text('message',description);
+  for (const key of ['keymap','share','enter','offline','resume','again','problem'])show(key,items.includes(key));
+  text('back',mode==='menu'?'Back':mode==='online'?'Leave room':'Main menu');
+  show('copyHint',mode==='online');show('copyKey',mode==='online');
+  if(!dialog.open)dialog.showModal();
+  if(items.includes('enter'))$('name').focus();
+  else if(items.includes('resume'))$('resume').focus();
+  else if(items.includes('again'))$('again').focus();
+  else $('back').focus();
+}
+
+function disconnect() {
+  const previous=socket;
+  clearTimeout(retryTimer);
+  rejoin=null;
+  socket=null;
+  latest=null;
+  if(previous)previous.close(1000);
+}
+
+function home(clearRoom=false) {
+  release();disconnect();
+  if(dialog.open)dialog.close();
+  if(clearRoom&&hosted)history.replaceState(null,'',location.pathname);
+  mode='menu';panel='';id='solo';previousRound=0;
+  input=emptyInput();world=createWorld(level);addPlayer(world,id,'Earl');
+  show('menu',true);show('hud',false);show('homeError',false);show('notice',false);
+  text('groupName',!hosted?'Multiplayer':roomInLink()?'Join room':'Create room');
+  text('netMode',hosted?'Solo + private co-op':'Offline');
+  inviteLink='';roster='';
+  if(hosted&&roomInLink())enterRoom();
+}
+
+function begin() {
+  if(dialog.open)dialog.close();
+  panel='';roster='';pending=0;hitUntil=0;seenDone=false;finishTime=0;
+  previousZone=me().zone;
+  footstep=0;
+  show('menu',false);show('hud',true);show('notice',false);
+  show('invite',mode==='online');show('team',mode==='online');
+  show('equip',mode!=='explore');show('fire',mode!=='explore');
+  show('players',mode==='online');
+  $('taskSvg').setAttribute('href',mode==='explore'?'#walk':'#pulse');
+  tipUntil=performance.now()+7400;
+  hud(performance.now());
+}
+
+function solo(walkOnly) {
+  unlockSound();
+  disconnect();world=createWorld(level,walkOnly?'explore':'coop');id='solo';
+  addPlayer(world,id,'Earl');
+  mode=walkOnly?'explore':'solo';
+  input=emptyInput();
+  begin();capture();
+}
+
+function controls() {
+  if(panel==='complete'||panel==='lost')return;
+  const online=mode==='online';
+  text('resume','Resume');
+  if(online)setInvite();
+  modal('controls',mode==='menu'?'Controls':online?'Room menu':'Paused',
+    online?'The room stays live. Use the mint lifts to travel between the park and the lofts.':
+    mode==='explore'?'Explore the park or take a mint lift into a loft.':
+    'Gold dots are bots. Pigeons fly away when tagged and return. Mint diamonds mark lifts to the apartments.',
+    ['keymap',...(mode!=='menu'?['resume']:[]),...(online?['share']:[])]);
+}
+
+function resume() {
+  if(!dialog.open || mode==='menu' || world.done || panel==='reconnect')return;
+  dialog.close();panel='';pending=0;capture();unlockSound();
+}
+
+function completed() {
+  const host=mode!=='online'||world.host===id;
+  const seconds=Math.ceil(world.time);
+  const minutes=Math.floor(seconds/60),secs=String(seconds%60).padStart(2,'0');
+  const mine=me().tags;
+  const label=world.mode==='versus'?`${world.winner.name} finished with ${VERSUS_GOAL} tags. Your score: ${mine}.`:
+    mode==='online'?`Your team tagged all ${TARGET_COUNT} bots in ${minutes}:${secs}. You tagged ${mine}.`
+    :`You found all ${TARGET_COUNT} bots in ${minutes}:${secs}.`;
+  if(panel!=='complete')chirp(415,1245,.56,.065);
+  const title=world.mode!=='versus'?'Courtyard clear!':world.winner.id===id?'You won!':'Round over';
+  modal('complete',title,label+(host?'':' Waiting for the host to play again.'),host?['again']:[]);
+}
+
+function enterRoom() {
+  if(!hosted) {
+    modal('offline','Play with friends','The offline file plays solo. Run the included host for a private four-player room.',['offline']);
+    return;
+  }
+  const joining=!!roomInLink();
+  show('rules',!joining);
+  show('hostCodeField',false);
+  $('hostCode').value='';
+  text('connect',joining?'Join room':'Create room');
+  $('connect').disabled=false;
+  const vs=ruleInLink()==='versus';
+  modal('enter',joining?(vs?'Join Versus':'Join co-op'):'Private room',
+    joining?(vs?'Compete with friends in Sky Court. First to seven light tags wins.':
+      'Work together to tag ten bots. Players cannot tag each other in co-op.'):
+    'Up to four players. Only people with your invitation link can join.',['enter']);
+}
+
+function setInvite() {
+  $('address').value=inviteLink;
+  const local=['localhost','127.0.0.1','[::1]'].includes(new URL(inviteLink).hostname);
+  text('scope',local?'This link only works here. For trusted Wi-Fi, restart with node server.cjs --lan and create the room at the address it prints.':
+    'Anyone with this link can join while the room is open. Share it privately.');
+  text('copy','Copy link');
+  show('nativeShare',!local&&typeof navigator.share==='function');
+}
+
+function showInvite() {
+  if(mode!=='online'||!inviteLink||world.done)return;
+  setInvite();
+  const title=world.mode==='versus'?'Sky Court · Versus':'Courtyard · Co-op';
+  modal('invite','Invite friends',`${title}. Send this link to up to three friends. They can join mid-round.`,['share','resume']);
+  text('resume','Enter park');
+}
+
+async function shareInvite() {
+  try {
+    await navigator.share({title:'Courtyard Tag',text:world.mode==='versus'?'Join me in Sky Court':'Join my co-op room',url:inviteLink});
+  } catch(e) {
+    if(e.name!=='AbortError')text('scope','Sharing was unavailable. Use Copy link instead.');
+  }
+}
+
+async function copyInvite() {
+  if(!inviteLink)return;
+  try {
+    await navigator.clipboard.writeText(inviteLink);
+    if(dialog.open)text('copy','Copied');
+    else toast('Invitation copied');
+  } catch {
+    if(!dialog.open)showInvite();
+    $('address').select();
+    text('scope','The browser blocked clipboard access. Copy the selected link manually.');
+  }
+}
+
+function errorRoom(message,code) {
+  disconnect();
+  if(mode==='menu'){
+    $('connect').disabled=false;
+    text('connect',roomInLink()?'Try joining again':'Try again');
+    show('problem',true);text('problem',message);
+  } else {
+    const hint=code==='NOT_FOUND'?'Start a new room or ask for a new invitation.':
+      'Return to the menu and open your invitation again to rejoin.';
+    modal('lost','Connection lost',`${message} ${hint}`,[]);
+  }
+}
+
+function sendControls() {
+  if(mode==='online' && latest && socket?.readyState===WebSocket.OPEN && !world.done) {
+    socket.send(JSON.stringify({type:'input',input}));
+    input.tap=input.jump=input.use=false;
+    onlineFrame=performance.now();
+  }
+}
+
+function applyState(msg,joining) {
+  const previousHost=world.host;
+  const first=mode!=='online',fresh=!latest||msg.round!==previousRound;
+  if(first||fresh) {
+    previousRound=msg.round;
+    world={...structuredClone(msg),level};
+    input=emptyInput(me().yaw,me().pitch);mode='online';
+    begin();
+    if(first&&!joining&&!msg.done)showInvite();
+    else {
+      canvas.focus({preventScroll:true});
+      if (!touch.matches&&!msg.done)toast('Click the park to take control, or use the arrow keys.');
+    }
+    setInvite();
+  } else {
+    world.players=msg.players.map(p=>{
+      const prior=world.players.find(q=>q.id===p.id);
+      if(!prior||prior.zone!==p.zone){
+        if(p.id===id)input=emptyInput(p.yaw,p.pitch);
+        return {...p};
+      }
+      for (const k of ['name','tags','slot','grounded','shieldUntil','travelUntil','away'])prior[k]=p[k];
+      return prior;
+    });
+    for (const b of msg.bots)world.bots[b.id].tagged=b.tagged;
+    world.flights=msg.flights;
+    world.done=msg.done;world.host=msg.host;world.winner=msg.winner;
+  }
+  latest=msg;
+  if(msg.done&&seenDone&&previousHost!==msg.host)completed();
+}
+
+function connect(ev) {
+  ev.preventDefault();
+  unlockSound();
+  disconnect();
+  $('connect').disabled=true;show('problem',false);
+  text('connect','Connecting…');
+  const room=roomInLink();
+  const rules=room?ruleInLink():$('enter').querySelector('input[name="rules"]:checked').value;
+  const hello={type:room?'join':'create',room,mode:rules,name:$('name').value,version:PROTOCOL};
+  if(!room && !$('hostCodeField').hidden)hello.hostCode=$('hostCode').value;
+  $('hostCode').value='';
+  openRoom(hello);
+}
+
+function openRoom(hello,attempt=0) {
+  const ws=new WebSocket(roomServer??`${location.protocol==='https:'?'wss':'ws'}://${location.host}/play`);
+  let pendingPlayer;
+  socket=ws;
+  function retry() {
+    const now=performance.now(),delay=Math.min(4000,500*2**attempt);
+    if(!attempt)rejoinUntil=now+REJOIN_GRACE_MS;
+    if(now+delay>=rejoinUntil)return errorRoom('Could not reconnect to this room.');
+    socket=null;
+    latest=null;
+    if(!attempt)modal('reconnect','Reconnecting…','Trying to recover your place in the room.',[]);
+    retryTimer=setTimeout(()=>openRoom(rejoin,attempt+1),delay);
+  }
+  const deadline=setTimeout(()=>{
+    if(socket!==ws)return;
+    if(!attempt)return errorRoom('The server did not respond. Check the host address.');
+    retry();
+    ws.close();
+  },attempt?2500:12000);
+  ws.onopen=()=>{
+    if(socket===ws)ws.send(JSON.stringify(hello));
+    delete hello.hostCode;
+  };
+  ws.onmessage=event=>{
+    if(socket!==ws)return;
+    const msg=JSON.parse(event.data);
+    if(msg.type==='welcome') {
+      pendingPlayer=msg.id;
+      if(msg.resumeKey)rejoin={type:'join',room:msg.room,mode:hello.mode,version:PROTOCOL,resumeKey:msg.resumeKey};
+      const fragment='#room='+msg.room+(hello.mode==='versus'?'&mode=versus':'');
+      inviteLink=(msg.origin||location.origin)+'/'+fragment;
+      history.replaceState(null,'',fragment);
+    } else if(msg.type==='state') {
+      if(!pendingPlayer||!msg.players.some(p=>p.id===pendingPlayer)) {
+        errorRoom('The game server did not assign a player.');
+        return;
+      }
+      // Keep the menu's Earl active until both messages have arrived.
+      id=pendingPlayer;
+      clearTimeout(deadline);
+      applyState(msg,!!hello.room);
+      if(attempt) {attempt=0;toast('Reconnected');}
+    } else if(msg.type==='pulse') {
+      pulse(msg);
+    } else if (msg.type==='error') {
+      errorRoom(msg.message,msg.code);
+      if(msg.code==='HOST_CODE' && hello.type==='create') {
+        show('hostCodeField',true);
+        text('connect','Create room');
+        $('hostCode').focus();
+      }
+    } else if(msg.type==='notice')toast(msg.message);
+  };
+  ws.onclose=event=>{
+    clearTimeout(deadline);
+    if(socket!==ws)return;
+    if(event.code===1006 && mode==='online' && rejoin)retry();
+    else errorRoom('The game server is unavailable.');
+  };
+}
+
+function networkStep(dt) {
+  if (!latest)return;
+  const k=1-Math.exp(-dt*25);
+  world.time=world.done?latest.time:Math.min(world.time+dt,latest.time+.079);
+  if(latest.time-world.time>.11)world.time=latest.time;
+  for (const p of world.players) {
+    const update=latest.players.find(q=>q.id===p.id);
+    if(!update)continue;
+    for(const a of ['x','y','z','viewZ','vx','vy','vz','air','turn','land','draw','focus','stride','speed','heading','pitch','yaw'])
+      p[a]+=(update[a]-p[a])*k;
+    if (p.id===id) {p.pitch=input.pitch;p.yaw=input.yaw;}
+  }
+  for(const b of world.bots) {
+    const update=latest.bots[b.id];
+    for (const a of ['x','y','z'])b[a]+=(update[a]-b[a])*k;
+  }
+}
+
+function pulse(e) {
+  if(e.round!==world.round||e.zone!==me().zone)return;
+  const p=world.players.find(a=>a.id===e.player);
+  if(!p)return;
+  p.draw=1;
+  view.pulse(e,p);
+  chirp(860,172,.128,p.id===id?.055:.016);
+  if(e.hit!==null){
+    if(e.kind==='bird') {
+      world.flights[e.hit]=e.time;
+      flutter();
+    } else chirp(710,1190,.18,.041);
+    if(p.id===id)hitUntil=performance.now()+194;
+    const who=p.id===id?'You':p.name;
+    if(e.kind==='player'){
+      const other=world.players.find(q=>q.id===e.hit);
+      toast(`${who} tagged ${e.hit===id?'you':other?.name??'a player'}`);
+    } else if(e.kind==='bird')toast(p.id===id?'Pigeon tagged!':`${who} sent a pigeon flying`);
+    else toast(p.id===id?'Bot tagged':`${who} tagged a bot`);
+  }
+}
+
+function back() {
+  if(mode!=='menu'){home(true);return;}
+  if(panel==='enter') {
+    disconnect();
+    $('hostCode').value='';
+    if(roomInLink())history.replaceState(null,'',location.pathname);
+    text('groupName','Create room');
+  }
+  dialog.close();panel='';
+}
+$('connect').disabled=false;
+$('enter').addEventListener('submit',connect);
+$('solo').onclick=()=>solo(false);
+$('explore').onclick=()=>solo(true);
+$('controls').onclick=controls;
+$('group').onclick=enterRoom;
+window.addEventListener('hashchange',()=>{
+  if(hosted && view && roomInLink() && mode==='menu' && !dialog.open)enterRoom();
+});
+$('invite').onclick=showInvite;
+$('copy').onclick=copyInvite;
+$('nativeShare').onclick=shareInvite;
+$('use').onclick=useLift;
+$('pause').onclick=controls;
+$('resume').onclick=resume;
+$('back').onclick=back;
+$('audio').onclick=()=>{
+  sound=!sound;unlockSound();
+  $('audio').setAttribute('aria-pressed',String(sound));
+  $('audio').querySelector('span').textContent=sound?'Sound on':'Sound off';
+  if(sound)chirp(615,880,.17,.05);
+};
+$('again').onclick=()=>{
+  if(mode==='online') {
+    if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'restart'}));
+  } else {
+    restart(world);input=emptyInput();begin();capture();
+  }
+};
+dialog.addEventListener('cancel',e=>{
+  e.preventDefault();
+  if(mode==='menu')back();
+  else if (panel!=='lost'&&!world.done)resume();
+});
+
+function equip() {
+  if(!active()||mode==='explore')return;
+  input.draw=!input.draw;input.tap=input.fire=input.focus=false;
+  chirp(377,input.draw?664:168,.144,.04);
+  sendControls();
+}
+
+function trigger() {
+  if(!active()||mode==='explore')return;
+  input.draw=true;input.tap=true;
+  sendControls();
+}
+
+function useLift() {
+  if(!active()||doorAt(level,me())<0)return;
+  input.use=true;
+  canvas.focus({preventScroll:true});
+  sendControls();
+}
+
+function look(x,y,amount) {
+  input.yaw+=x*amount;
+  input.pitch=clamp(input.pitch-y*amount,-1.12,1.09);
+}
+
+$('equip').onclick=()=>{
+  equip();
+  canvas.focus({preventScroll:true});
+};
+window.addEventListener('keydown',e=>{
+  if(e.metaKey||e.ctrlKey||e.altKey||mode==='menu')return;
+  if(e.code==='KeyP'&&!e.repeat){
+    if(dialog.open&&panel==='controls')resume();
+    else if (active())controls();
+    return;
+  }
+  if(!active())return;
+  if(e.code==='Escape'){controls();return;}
+  if(e.code==='Space'&&e.target.tagName==='BUTTON')return;
+  if(['Space','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.code))e.preventDefault();
+  keys.add(e.code);
+  if(e.repeat)return;
+  if(e.code==='Space')input.jump=true;
+  if(e.code==='KeyE')equip();
+  if(e.code==='KeyF')trigger();
+  if(e.code==='KeyC')copyInvite();
+  if(e.code==='KeyI')showInvite();
+  if(e.code==='KeyQ')useLift();
+  if(e.code==='KeyZ'&&mode!=='explore'){input.draw=true;input.focus=true;}
+});
+window.addEventListener('keyup',e=>{
+  keys.delete(e.code);
+  if(e.code==='KeyZ')input.focus=false;
+});
+window.addEventListener('blur',()=>{if(active())neutral();});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden && active()) {
+    if(mode==='online')neutral();
+    else controls();
+  }
+});
+document.addEventListener('pointerlockchange',()=>{
+  const was=locked;
+  locked=document.pointerLockElement===canvas;
+  if(was&&!locked&&active())controls();
+});
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+canvas.addEventListener('pointerdown',e=>{
+  if(!active())return;
+  unlockSound();
+  if(e.pointerType!=='mouse') {
+    canvas.setPointerCapture(e.pointerId);
+    lookPointer={id:e.pointerId,x:e.clientX,y:e.clientY};return;
+  }
+  if(!locked)capture();
+  if(e.button===2&&mode!=='explore'){input.draw=true;input.focus=true;}
+  if(e.button===0){mouseFire=true;trigger();}
+});
+window.addEventListener('pointermove',e=>{
+  if(!active())return;
+  if(e.pointerId===lookPointer?.id) {
+    look(e.clientX-lookPointer.x,e.clientY-lookPointer.y,.0052);
+    lookPointer.x=e.clientX;lookPointer.y=e.clientY;
+  } else if(e.pointerType==='mouse'&&(locked||(e.buttons&&e.target===canvas))) {
+    look(e.movementX,e.movementY,input.focus?.0015:.00268);
+  }
+});
+function stick(e) {
+  const box=$('pad').getBoundingClientRect();
+  const x=e.clientX-box.x-box.width/2,y=e.clientY-box.y-box.height/2;
+  const len=Math.max(33,Math.hypot(x,y));
+  padX=x/len;padY=-y/len;
+  $('pad').firstElementChild.style.transform=`translate(${padX*32}px,${-padY*32}px)`;
+}
+$('pad').onpointerdown=e=>{
+  walkPointer=e.pointerId;$('pad').setPointerCapture(e.pointerId);stick(e);
+};
+$('pad').onpointermove=e=>{if(walkPointer===e.pointerId)stick(e);};
+$('fire').onpointerdown=e=>{
+  $('fire').setPointerCapture(e.pointerId);touchFire=true;trigger();
+};
+$('jump').onpointerdown=()=>{input.jump=true;};
+function lift(e) {
+  if(e.pointerId===lookPointer?.id)lookPointer=null;
+  if(e.pointerId===walkPointer){padX=padY=0;walkPointer=null;$('pad').firstElementChild.style.transform='';}
+  if(e.target===$('fire'))touchFire=false;
+  if(e.pointerType==='mouse'&&e.button===0)mouseFire=false;
+  if(e.button===2)input.focus=false;
+}
+window.addEventListener('pointerup',lift);
+window.addEventListener('pointercancel',lift);
+function readControls(dt) {
+  const axis=(plus,minus)=>Number(keys.has(plus))-Number(keys.has(minus));
+  look(axis('ArrowRight','ArrowLeft'),axis('ArrowDown','ArrowUp')*.62,dt*(input.focus?.67:1.8));
+  input.forward=clamp(axis('KeyW','KeyS')+padY,-1,1);
+  input.right=clamp(axis('KeyD','KeyA')+padX,-1,1);
+  input.run=keys.has('ShiftLeft')||keys.has('ShiftRight')||Math.hypot(padX,padY)>.94;
+  input.fire=input.draw&&(mouseFire||touchFire||keys.has('KeyF'));
+  if(mode==='online'&&performance.now()-onlineFrame>32)sendControls();
+}
+
+function dot(x,y,r,color) {
+  radar.fillStyle=color;radar.beginPath();radar.arc(x,y,r,0,Math.PI*2);radar.fill();
+}
+function drawRadar(p) {
+  const area=areaFor(level,p);
+  const k=p.zone==='sky'?4.6:4.3/area.scale;
+  radar.clearRect(0,0,260,260);
+  radar.save();radar.translate(130,130);
+  dot(0,0,125,'rgba(12,33,31,.87)');
+  radar.lineWidth=3;radar.strokeStyle='#f0f5dcaf';radar.stroke();
+  radar.clip();
+  radar.save();radar.rotate(-p.yaw);
+  function footprint(poly,fill) {
+    radar.fillStyle=fill;radar.beginPath();
+    for(const [x,y] of poly)radar.lineTo((x-p.x)*k,(p.y-y)*k);
+    radar.closePath();radar.fill();
+  }
+  if(p.zone==='park'){
+    footprint(ground.lawn,'#466946');footprint(ground.plaza,'#885e42');
+  } else {
+    for(const s of area.surfaces) {
+      radar.fillStyle='#42616a';
+      radar.fillRect((s.x-p.x-s.w)*k,(p.y-s.y-s.d)*k,k*s.w*2,k*s.d*2);
+    }
+  }
+  for (const b of area.blocks) {
+    if(!b.d || b.span<3 || b.bottom>p.z+1.9)continue;
+    radar.save();
+    radar.translate((b.x-p.x)*k,(p.y-b.y)*k);radar.rotate(-Math.atan2(b.s,b.c));
+    radar.fillStyle='#78908a';radar.fillRect(-k*b.w,-k*b.d,k*b.w*2,k*b.d*2);radar.restore();
+  }
+  for(const [x,y] of area.doors){
+    radar.save();radar.translate((x-p.x)*k,(p.y-y)*k);radar.rotate(Math.PI*.25);
+    radar.fillStyle='#91ffe7';radar.fillRect(-5,-5,10,10);radar.restore();
+  }
+  for(const b of world.bots)if(p.zone==='park'&&!b.tagged) {
+    const dx=(b.x-p.x)*k,dy=(p.y-b.y)*k;
+    const s=Math.max(1,Math.hypot(dx,dy)/113);
+    dot(dx/s,dy/s,6.1,'#ffc74f');
+  }
+  for(const friend of world.players)if(friend.zone===p.zone&&friend.id!==id)
+    dot((friend.x-p.x)*k,(p.y-friend.y)*k,7.1,COLORS[friend.slot]);
+  radar.restore();
+  radar.fillStyle='#ffffff30';radar.beginPath();radar.moveTo(0,0);
+  radar.lineTo(-43,-62);radar.lineTo(43,-62);radar.fill();
+  radar.fillStyle=COLORS[p.slot];radar.beginPath();
+  radar.moveTo(0,-17);radar.lineTo(12,12);radar.lineTo(0,7);radar.lineTo(-12,12);radar.fill();radar.restore();
+}
+
+function hud(now) {
+  const p=me();
+  if (!p)return;
+  const sky=p.zone==='sky', versus=world.mode==='versus';
+  const sceneName=sky?'Sky Court':'Kfar Saba';
+  text('objective',mode==='explore'?sceneName:versus?'Versus · tags':'Bots tagged');
+  text('score',mode==='explore'?'Free walk':versus?`${p.tags} / ${VERSUS_GOAL}`:
+    `${world.bots.filter(b=>b.tagged).length} / ${TARGET_COUNT}`);
+  const birdCount=world.flights.filter(t=>t>=0).length;
+  show('flock',!sky && birdCount>0 && mode!=='explore');
+  text('birdCount',`Pigeons ${birdCount} / ${world.flights.length}`);
+  const atDoor=doorAt(level,p)>=0;
+  text('useLabel',sky?'Return to park':'Enter loft');
+  show('use',atDoor);
+  show('radar',mode!=='explore'||sky);
+  text('equipLabel',input.draw?'Stow':'Draw');
+  show('cross',p.draw>.3);
+  if(p.draw>.3) {
+    const hit=target(world,p);
+    $('cross').classList.toggle('locked',hit.id!==null);
+    $('cross').classList.toggle('bird',hit.kind==='bird');
+  }
+  show('hit',now<hitUntil);
+  const waiting=versus&&world.players.length<2;
+  show('tip',now<tipUntil||waiting||sky&&!versus||!sky&&versus);
+  text('tip',waiting?'Invite a friend to start  ·  I':sky&&!versus?'Q at any lift to return to the park':
+    !sky&&versus?'Light-tag friends in Sky Court  ·  Q at a mint lift':
+    mode==='explore'?'WASD  Move   ·   Shift  Run   ·   Space  Jump   ·   Q  Lift':
+    input.draw?'Click / F  Pulse   ·   Right click  Focus   ·   P  Menu':'WASD  Move   ·   E  Draw   ·   Q  Lift   ·   P  Menu');
+  if(mode!=='explore'||sky)drawRadar(p);
+  if(mode!=='online')return;
+  const list=world.players.map(p=>`${p.id}-${p.tags}-${p.zone}-${!!p.away}`).join(',');
+  if(roster===list)return;
+  roster=list;
+  text('team',`${world.players.length} / ${CAPACITY}`);
+  $('players').replaceChildren(...world.players.map(p=>{
+    const item=document.createElement('li');
+    const chip=document.createElement('i');
+    chip.style.backgroundColor=COLORS[p.slot];
+    const total=document.createElement('b');total.textContent=String(p.tags);
+    const place=p.away?'rejoining':p.zone==='park'?'park':'loft';
+    item.append(chip,`${p.slot+1} · ${p.name}${p.id===id?' (you)':''} · ${place}`,total);
+    return item;
+  }));
+}
+
+let previous=0;
+function frame(now) {
+  const dt=clamp((now-previous)*.001,0,.115);
+  previous=now;
+  if(now>=noticeUntil)show('notice',false);
+  if(mode==='menu')world.time+=dt;
+  else {
+    if(active())readControls(dt);
+    if(mode==='online')networkStep(dt);
+    else if(active()){
+      pending+=dt;
+      const inputs=new Map([[id,input]]);
+      while(pending>=STEP) {
+        for(const e of tick(world,inputs))pulse(e);
+        pending-=STEP;
+        if(world.done)break;
+      }
+    }
+    if(world.done&&!seenDone&&panel!=='reconnect'&&panel!=='lost') {
+      if(!finishTime)finishTime=now+415;
+      if(now>=finishTime){seenDone=true;completed();}
+    }
+    feedback(me());
+    hud(now);
+  }
+  view.draw(world,me(),dt,mode==='menu',mode==='explore');
+  requestAnimationFrame(frame);
+}
+
+async function boot() {
+  if (!window.DecompressionStream)throw new Error('Use a recent Chrome, Edge, Safari or Firefox with WebGL 2.');
+  view=await makeView(canvas,(s,n)=>{
+    text('loadingText',s);$('progress').style.transform=`scaleX(${n})`;
+  });
+  home();
+  frame(performance.now());
+  show('loading',false);
+}
+boot().catch(error=>{
+  console.error(error);
+  text('loadingText',`The game could not start: ${error.message} Check that hardware acceleration and WebGL 2 are available, then reload.`);
+  $('progress').style.background='#ff8f73';
+});

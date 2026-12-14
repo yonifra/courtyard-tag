@@ -1,0 +1,444 @@
+import * as T from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {clone} from 'three/addons/utils/SkeletonUtils.js';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {areaFor,COLORS,clamp,ease,elevation,viewpoint} from './world.mjs';
+import {accent,bindMotion,pigeonPose} from './motion.mjs';
+
+const vec=(x,y,z)=>new T.Vector3(x,z,-y);
+const Z=new T.Vector3(0,0,1);
+const {sin,cos,PI}=Math;
+const loader=new GLTFLoader();
+const leaves=new Set(['shrub','tuft','foliage','jacaranda','palm']);
+
+async function packed(id) {
+  const node=document.getElementById(id);
+  const base64=node.textContent.trim();
+  const raw=Uint8Array.fromBase64?Uint8Array.fromBase64(base64):Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+  node.remove();
+  return new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+}
+
+function mesh(parent,geometry,material,pos) {
+  const o=new T.Mesh(geometry,material);
+  if (pos)o.position.set(...pos);
+  parent.add(o);
+  return o;
+}
+
+function placePark(scene,gltf) {
+  const groups=new Map();
+  const park=new T.Group(),sky=new T.Group(),flock=[];
+  scene.add(park,sky);
+  gltf.updateMatrixWorld(true);
+  gltf.traverse(o=>{
+    if (Number.isInteger(o.userData.birdIndex))flock[o.userData.birdIndex]=o;
+    if(!o.isMesh||o.userData.piece)return;
+    const zone=o.userData.zone==='sky'?sky:park;
+    const key=(zone===sky?'sky/':'park/')+o.material.name;
+    if (!groups.has(key))groups.set(key,{list:[],mat:o.material,zone});
+    const g=o.geometry;
+    g.applyMatrix4(o.matrixWorld);
+    groups.get(key).list.push(g);
+  });
+  for (const [name,{list,mat,zone}] of groups) {
+    const kind=name.split('|').pop().trim();
+    const plant=leaves.has(kind);
+    const map=mat.map;
+    if(map) {
+      map.anisotropy=plant?2:4;
+      map.colorSpace=T.SRGBColorSpace;
+    }
+    const surface=new T.MeshLambertMaterial({
+      map,vertexColors:true,side:T.DoubleSide,
+      alphaTest:plant?.405:0,transparent:false,depthWrite:true,
+      color:kind==='lawn'?0xd3edcb:0xffffff,
+      emissive:kind==='beacon'?0x61ebc8:plant?0x060904:0x000000,
+      emissiveMap:plant?map:null
+    });
+    const geom=list.length===1?list[0]:mergeGeometries(list,false);
+    if(!geom)throw new Error(`Could not batch ${kind}.`);
+    const batch=mesh(zone,geom,surface);
+    batch.name=kind;
+    batch.castShadow=kind!=='tuft'&&kind!=='lawn'&&kind!=='aggregate';
+    batch.receiveShadow=kind!=='glazing';
+    if(list.length>1)list.forEach(g=>g.dispose());
+    mat.dispose();
+  }
+  const plumage=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});
+  const birds=flock.map(root=>{
+    park.add(root);
+    const pieces={};
+    for(const o of root.children) {
+      pieces[o.userData.piece]=o;
+      o.material=plumage;
+      o.receiveShadow=true;
+    }
+    return {root,shadow:blob(park,.38),...pieces};
+  });
+  let location='';
+  function select(zone) {
+    if (location===zone)return false;
+    location=zone;
+    park.visible=zone==='park';
+    sky.visible=!park.visible;
+    return true;
+  }
+  function fly(world) {
+    if(!park.visible)return;
+    for(const b of world.level.pigeons) {
+      const {root,shadow,head,body,feet,left,right}=birds[b.id];
+      const pose=pigeonPose(b,world.time,world.flights[b.id],world.level.scale);
+      const {open,wing}=pose;
+      root.position.set(pose.x,pose.z,-pose.y);
+      root.rotation.set(pose.pitch,PI-pose.yaw,pose.bank,'YXZ');
+      head.rotation.x=pose.head*.98+.49*open;
+      head.position.y=.172-pose.head*.084;
+      head.position.z=.042+pose.head*.047+.058*open;
+      body.rotation.x=.21*pose.head-.176*open;
+      feet.rotation.x=1.12*open;
+      left.rotation.set(0,1.38*(1-open),wing,'YXZ');
+      right.rotation.set(0,-1.38*(1-open),-wing,'YXZ');
+      left.scale.set(.65+.35*open,1,.48+.52*open);
+      right.scale.copy(left.scale);
+      groundShadow(shadow,world.level,pose.x,pose.y);
+      shadow.material.opacity=.69-.52*open;
+    }
+  }
+  return {select,fly};
+}
+
+function markerTexture() {
+  const cvs=document.createElement('canvas');cvs.width=cvs.height=128;
+  const ctx=cvs.getContext('2d');
+  const ramp=ctx.createRadialGradient(64,64,1,64,64,64);
+  ramp.addColorStop(0,'rgba(25,15,7,.88)');
+  ramp.addColorStop(.47,'rgba(26,20,15,.48)');
+  ramp.addColorStop(1,'rgba(27,24,20,0)');
+  ctx.fillStyle=ramp;ctx.fillRect(0,0,128,128);
+  return new T.CanvasTexture(cvs);
+}
+
+let shadeMap;
+const shadowPlane=new T.PlaneGeometry(1,1);
+function blob(scene,scale) {
+  const m=new T.MeshBasicMaterial({map:shadeMap,transparent:true,opacity:.61,depthWrite:false,
+    polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-1});
+  const o=mesh(scene,shadowPlane,m);
+  o.scale.set(scale,scale*1.26,1);
+  o.rotation.x=-PI/2;
+  return o;
+}
+
+function groundShadow(mesh,level,x,y) {
+  const h=elevation(level,x,y), r=.12;
+  const nx=elevation(level,x-r,y)-elevation(level,x+r,y);
+  const nz=elevation(level,x,y+r)-elevation(level,x,y-r);
+  mesh.position.set(x,h+.022,-y);
+  mesh.quaternion.setFromUnitVectors(Z,new T.Vector3(nx,r*2,nz).normalize());
+}
+
+const standard=color=>new T.MeshStandardMaterial({color,roughness:.48,metalness:.17});
+const glow=color=>new T.MeshBasicMaterial({color});
+const ivory=standard(0xe7dfcb), orange=standard(0xf78424), rubber=standard(0x192632);
+const black=standard(0x0c1620),light=glow(0x78fff7),gold=glow(0xffba38);
+const orb=new T.SphereGeometry(1,18,12);
+const ring=new T.TorusGeometry(1,.115,7,28);
+const cube=new T.BoxGeometry();
+const circle=new T.RingGeometry(.75,1,34);
+const particle=new T.OctahedronGeometry(.045);
+
+function piece(parent,geometry,m,at,scale) {
+  const o=mesh(parent,geometry,m,at);
+  o.scale.set(...scale);
+  return o;
+}
+
+function tagger(group,slot) {
+  const device=new T.Group();
+  group.add(device);
+  const energy=glow(COLORS[slot]);
+  const coils=[];
+  piece(device,orb,orange,[0,0,.034],[.073,.067,.133]);
+  piece(device,orb,rubber,[0,-.055,-.019],[.039,.087,.047]);
+  piece(device,orb,ivory,[0,.027,.053],[.072,.046,.093]);
+  for(let i=0;i<3;i++){
+    const r=[.085,.067,.047][i];
+    coils.push(piece(device,ring,i===1?ivory:energy,[0,.013,.098+i*.067],[r,r,r]));
+  }
+  const core=piece(device,orb,energy,[0,.012,.19],[.04,.04,.061]);
+  function animate(kick) {
+    core.scale.set(.04+.022*kick,.04+.022*kick,.061+.056*kick);
+    for (let i=0;i<3;i++)coils[i].position.z=.098+.067*i+.017*(i-1)*kick;
+  }
+  return {device,animate,energy};
+}
+
+function drone(scene) {
+  const body=new T.Group();scene.add(body);
+  piece(body,orb,ivory,[0,0,0],[.308,.286,.266]);
+  piece(body,orb,orange,[0,.041,.012],[.319,.258,.276]);
+  piece(body,orb,black,[0,.02,.144],[.284,.174,.181]);
+  for(const s of [-1,1]) {
+    piece(body,orb,light,[.095*s,.041,.303],[.032,.066,.027]);
+    piece(body,cube,rubber,[.34*s,-.003,.008],[.208,.059,.096]);
+    const wing=piece(body,ring,rubber,[s*.431,.022,0],[.155,.155,.182]);
+    wing.rotation.x=PI/2;
+    piece(body,orb,gold,[s*.431,.013,0],[.118,.012,.118]);
+  }
+  piece(body,orb,rubber,[0,-.258,0],[.092,.096,.092]);
+  piece(body,orb,light,[0,-.324,0],[.062,.061,.062]);
+  piece(body,cube,rubber,[0,.333,0],[.021,.145,.021]);
+  piece(body,orb,gold,[0,.42,0],[.05,.05,.05]);
+  const locator=piece(body,ring,gold,[0,.724,0],[.091,.091,.1]);
+  const ground=blob(scene,.93);
+  return {body,ground,locator};
+}
+
+function badge(name,slot) {
+  const c=document.createElement('canvas');
+  c.width=512;c.height=92;
+  const ctx=c.getContext('2d');
+  ctx.font='bold 42px Arial';
+  const text=`${slot+1}   ${name}`;
+  const w=Math.min(500,ctx.measureText(text).width+62);
+  ctx.fillStyle='rgba(14,29,31,.94)';
+  ctx.beginPath();ctx.roundRect((512-w)/2,7,w,78,17);ctx.fill();
+  ctx.fillStyle=COLORS[slot];ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText(text,256,48,444);
+  const map=new T.CanvasTexture(c);map.colorSpace=T.SRGBColorSpace;
+  const sprite=new T.Sprite(new T.SpriteMaterial({map,depthWrite:false}));
+  sprite.scale.set(1.88,.34,1);sprite.position.y=2.19;
+  return sprite;
+}
+
+function actor(scene,template,p,own) {
+  const root=new T.Group();
+  const avatar=clone(template);
+  root.add(avatar);
+  scene.add(root);
+  const pose=bindMotion(avatar);
+  avatar.traverse(o=>{
+    if(o.isSkinnedMesh) {
+      o.frustumCulled=false;
+      o.receiveShadow=true;
+    }
+  });
+  const nameplate=own?null:badge(p.name,p.slot);
+  if (nameplate)root.add(nameplate);
+  const {device,animate,energy}=tagger(root,p.slot);
+  const shield=piece(root,ring,energy,[0,.172,0],[.51,.51,.142]);
+  shield.rotation.x=-PI/2;
+  const shadow=blob(scene,1.04);
+  let last=-1;
+  function repaint(p,world,firstPerson,distance) {
+    const area=areaFor(world.level,p);
+    root.visible=!firstPerson;
+    root.position.set(p.x,p.z,-p.y);
+    root.rotation.y=PI-p.heading;
+    if(nameplate) {
+      const size=Math.min(1,distance/4.25);
+      nameplate.scale.set(1.88*size,.34*size,1);
+    }
+    const {grip,orientation,kick}=pose(p,area,world.time-last);
+    device.position.copy(grip);
+    device.quaternion.copy(orientation);
+    device.visible=p.draw>.025;
+    device.scale.setScalar(ease(p.draw/.224));
+    animate(kick);
+    shield.visible=world.time<p.shieldUntil;
+    groundShadow(shadow,area,p.x,p.y);
+    shadow.material.opacity=.61-.32*p.air;
+  }
+  return {
+    root,shadow,repaint,fire(time){last=time;},
+    tip:()=>device.localToWorld(new T.Vector3(0,.012,.253)),
+    dispose(){
+      scene.remove(root,shadow);
+      shadow.material.dispose();
+      energy.dispose();
+      if (nameplate) {nameplate.material.map.dispose();nameplate.material.dispose();}
+      const skeletons=new Set();
+      avatar.traverse(o=>{if(o.isSkinnedMesh)skeletons.add(o.skeleton);});
+      for(const skeleton of skeletons)skeleton.dispose();
+    }
+  };
+}
+
+export async function makeView(canvas,progress) {
+  const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'high-performance'});
+  renderer.shadowMap.enabled=true;
+  renderer.shadowMap.type=T.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate=false;
+  renderer.shadowMap.needsUpdate=true;
+  renderer.outputColorSpace=T.SRGBColorSpace;
+  const scene=new T.Scene();
+  const camera=new T.PerspectiveCamera(53,1,.04,225);
+  scene.fog=new T.FogExp2(0xd6e2dd,.0096);
+  const hemi=new T.HemisphereLight(0xf1f6ff,0xdbcdb2,1.88);
+  const sun=new T.DirectionalLight(0xffedcd,2.33);
+  sun.position.set(12,52,-7);
+  sun.target.position.set(-1,0,-1);
+  sun.castShadow=true;
+  Object.assign(sun.shadow.camera,{near:1,far:106,left:-51,right:51,top:41,bottom:-41});
+  sun.shadow.mapSize.set(2048,2048);
+  sun.shadow.normalBias=.031;
+  sun.shadow.bias=-.00019;
+  scene.add(sun,sun.target,hemi);
+  shadeMap=markerTexture();
+  progress('Planting the park',.28);
+  const sky=new T.TextureLoader().loadAsync('data:image/jpeg;base64,'+document.getElementById('sky').textContent.trim());
+  const [park,earl]=await Promise.all(['park','earl'].map(async id=>loader.parseAsync(await packed(id),'')));
+  progress('Setting the light',.72);
+  const panorama=await sky;
+  panorama.colorSpace=T.SRGBColorSpace;
+  panorama.mapping=T.EquirectangularReflectionMapping;
+  scene.background=panorama;
+  const scenery=placePark(scene,park.scene);
+  earl.scene.traverse(o=>{
+    if (!o.isSkinnedMesh)return;
+    o.material.roughness=.71;
+    o.material.metalness*=.43;
+    o.material.side=T.DoubleSide;
+  });
+
+  let width=0,height=0,shotTime=-1,stage=null,round=0;
+  const actors=new Map(), bots=[], bursts=[],queued=[];
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  function pulse(event,who) {
+    queued.push({event,who});
+  }
+  function launch(event,who,from) {
+    const to=vec(...event.end),delta=to.clone().sub(from);
+    const m=glow(COLORS[who.slot]);
+    m.transparent=true;m.depthWrite=false;m.blending=T.AdditiveBlending;
+    const core=glow(0xedfff7);
+    core.transparent=true;core.depthWrite=false;
+    const ray=mesh(scene,cube,m);
+    const streak=mesh(scene,cube,core);
+    const length=delta.length();
+    const axis=delta.clone().normalize();
+    ray.quaternion.setFromUnitVectors(Z,axis);
+    streak.quaternion.copy(ray.quaternion);
+    const wave=mesh(scene,circle,m);
+    wave.position.copy(from);wave.quaternion.copy(ray.quaternion);
+    const spark=mesh(scene,orb,core);
+    const halo=mesh(scene,circle,m);
+    halo.position.copy(to);halo.quaternion.copy(camera.quaternion);
+    const bits=[];
+    for(let i=0;i<(event.hit===null||reduced.matches?4:16);i++) {
+      const o=mesh(scene,particle,m);
+      const dir=new T.Vector3().randomDirection().multiplyScalar(1.88+Math.random()*3.4);
+      bits.push({o,dir});
+    }
+    bursts.push({m,core,ray,streak,halo,spark,wave,bits,from,to,length,axis,t:0,
+      duration:clamp(length/178,.045,.102),zone:event.zone});
+  }
+  function effects(dt,zone) {
+    for(let j=bursts.length-1;j>=0;j--) {
+      const e=bursts[j],t=e.t;
+      if(t>.48||e.zone!==zone) {
+        scene.remove(e.halo,e.ray,e.streak,e.spark,e.wave,...e.bits.map(b=>b.o));
+        e.m.dispose();e.core.dispose();bursts.splice(j,1);
+        continue;
+      }
+      const head=e.length*clamp(.24+.85*t/e.duration,0,1);
+      const tail=e.length*ease((t-.03)/(e.duration+.031));
+      const ext=Math.max(.001,head-tail);
+      e.ray.visible=e.streak.visible=ext>.002;
+      e.ray.position.copy(e.from).addScaledVector(e.axis,(head+tail)/2);
+      e.streak.position.copy(e.ray.position);
+      e.ray.scale.set(.056,.056,ext);e.streak.scale.set(.015,.015,ext);
+      e.spark.position.copy(e.from).addScaledVector(e.axis,head);
+      e.spark.scale.setScalar(.048+.054*(1-ease(t/.072)));
+      e.core.opacity=1-ease((t-e.duration)/.062);
+      e.wave.scale.setScalar(.042+.153*ease(t/.116));
+      e.wave.visible=t<.093;
+      e.wave.position.copy(e.from).addScaledVector(e.axis,t*1.06);
+      const impact=Math.max(0,t-e.duration*.79);
+      e.m.opacity=1-ease(impact/.348);
+      e.halo.visible=impact>0;
+      e.halo.scale.setScalar(.051+.494*(1-(1-clamp(impact/.284,0,1))**3));
+      for(const {o,dir} of e.bits) {
+        o.visible=impact>0;
+        o.position.copy(e.to).addScaledVector(dir,(1-Math.exp(-impact*5))*.206);
+        o.position.y-=impact*impact*2.93;
+        o.scale.setScalar(e.m.opacity);
+      }
+      e.t+=dt;
+    }
+  }
+  function draw(world,me,dt,home,explore) {
+    if (width!==canvas.clientWidth || height!==canvas.clientHeight) {
+      width=canvas.clientWidth;height=canvas.clientHeight;
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.4,Math.sqrt(1920000/(width*height))));
+      renderer.setSize(width,height,false);
+      camera.aspect=width/height;
+    }
+    const level=areaFor(world.level,me);
+    const switched=scenery.select(me.zone);
+    if (switched) {
+      renderer.shadowMap.needsUpdate=true;
+      scene.fog.density=me.zone==='sky'?.0053:.0096;
+    }
+    if(stage!==world || round!==world.round || switched) {
+      stage=world;round=world.round;shotTime=-1;
+      for(const a of actors.values())a.dispose();
+      actors.clear();
+      for(const e of bursts)e.t=1;
+    }
+    const pov=viewpoint(level,me);
+    const narrow=camera.aspect<.95;
+    camera.position.copy(vec(...pov.eye));
+    const dir=vec(...pov.dir);
+    if (home) {
+      camera.position.set(me.x-4.06,2.43,-me.y+3.2);
+      const yaw=narrow?.813:.777;
+      dir.set(Math.sin(yaw),-.185,-Math.cos(yaw)).normalize();
+      if(!narrow)camera.position.z-=.45;
+    }
+    for(const {event} of queued)if(event.zone===me.zone&&event.player===me.id)shotTime=world.time;
+    camera.lookAt(dir.add(camera.position));
+    const zoom=ease(me.draw)*ease(me.focus);
+    if(!home&&!reduced.matches) {
+      const walk=ease(me.speed/2.19)*(1-zoom)*(1-me.air);
+      camera.rotateZ(-.0034*walk*sin(me.stride*2*PI)+.0016*me.turn*(1-zoom));
+    }
+    camera.fov=home?53:56-5*ease(me.draw)-21*zoom
+      +(reduced.matches?0:2.4*ease((me.speed-2.3)/3.5)*(1-zoom)+1.14*accent(world.time-shotTime));
+    camera.updateProjectionMatrix();
+    for (const [id,body] of actors) if(!world.players.some(p=>p.id===id&&p.zone===me.zone)) {
+      body.dispose();actors.delete(id);
+    }
+    for(const p of world.players) {
+      if(p.zone!==me.zone)continue;
+      if(!actors.has(p.id))actors.set(p.id,actor(scene,earl.scene,p,p.id===me.id));
+      const distance=camera.position.distanceTo(vec(p.x,p.y,p.z+1.36));
+      const hide=!home && (p.id===me.id?pov.dist<.765:distance<1.13);
+      const current=actors.get(p.id);
+      for(const {event} of queued)if(event.player===p.id)current.fire(world.time);
+      current.repaint(p,world,hide,distance);
+    }
+    for (const {event,who} of queued) {
+      const a=actors.get(event.player);
+      if(a && event.zone===me.zone && event.round===world.round)
+        launch(event,who,a.tip());
+    }
+    queued.length=0;
+    for(const obj of bots)if(obj)obj.body.visible=obj.ground.visible=false;
+    for (const bot of world.bots) {
+      const obj=bots[bot.id]??=drone(scene);
+      obj.body.visible=obj.ground.visible=me.zone==='park'&&!bot.tagged&&!home&&!explore;
+      if(!obj.body.visible)continue;
+      obj.body.position.set(bot.x,bot.z,-bot.y);
+      obj.body.rotation.y=Math.atan2(camera.position.x-bot.x,camera.position.z+bot.y);
+      obj.body.rotation.z=.062*Math.sin(world.time*2.1+bot.id);
+      obj.locator.position.y=.71+.056*sin(world.time*3.7);
+      groundShadow(obj.ground,world.level,bot.x,bot.y);
+    }
+    scenery.fly(world);
+    effects(dt,me.zone);
+    renderer.render(scene,camera);
+  }
+  return {draw,pulse};
+}

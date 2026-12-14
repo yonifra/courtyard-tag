@@ -1,0 +1,1630 @@
+"""Rebuild the photographed courtyard in local metres, Z up, and export its game geometry."""
+from collections import defaultdict
+from contextlib import contextmanager
+from functools import lru_cache
+import json
+import math
+import random
+import sys
+from math import sin, cos, pi, tau, sqrt, exp, atan2, radians, ceil
+from pathlib import Path
+
+import bpy
+from mathutils import Vector as V, Matrix
+import numpy as np
+
+
+if not bpy.app.background:
+    raise RuntimeError("Run park.py in a separate background Blender process.")
+HERE=Path(__file__).resolve().parent
+OUT=HERE/'.build'
+MAPS=OUT/'maps'
+OPTIONS=sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.context.preferences.filepaths.save_version=0
+scene=bpy.context.scene
+scene.name="Giborei Israel | Kfar Saba"
+scene.unit_settings.system='METRIC'
+R=random.Random(1583)
+u=R.uniform
+choice=R.choice
+X,Y,Z=V((1,0,0)),V((0,1,0)),V((0,0,1))
+zero=V((0,0,0))
+wind=V((.96,.34,0))
+PLAN_SCALE=1.4
+unit=PLAN_SCALE
+nav={'blocks':[], 'surfaces':[], 'bounds':[v*PLAN_SCALE for v in (-33.42,-25.6,34.07,23.26)],
+     'scale':PLAN_SCALE,'pigeons':[],'doors':[]}
+
+
+def collection(name):
+    co=bpy.data.collections.new(name)
+    scene.collection.children.link(co)
+    return co
+
+
+base=collection("01 | Paths, grades and plaza")
+greens=collection("02 | The green · limestone and stele")
+building=collection("03 | Ribbon windows & ramp")
+homes=collection("04 | Apartment buildings")
+garden=collection("05 | Garden walls & outdoor stairs")
+props=collection("06 | Park furniture")
+canopy=collection("07 | Shade trees")
+beds=collection("08 | Hedges, palms and planting")
+horizon=collection("09 | Background streets")
+life=collection("10 | Pigeons")
+studio=collection("11 | Daylight & viewpoints")
+portals=collection("12 | Apartment lifts")
+sky_scene=bpy.data.scenes.new("Sky Court | Fictional apartments")
+suites=bpy.data.collections.new("Sky Court | Loft apartments and garden")
+sky_scene.collection.children.link(suites)
+materials={}
+leaf_maps={'shrub','tuft','foliage','jacaranda','palm'}
+metals={'aluminium','green enamel','chrome','iron'}
+pitch={'bark':1.9,'aggregate':3.4,'brick':1.84,'lawn':3.6,'loam':3.12,
+       'chalk':1.22,'lime':3.67,'kurkar':2.5,'wood':1.52}
+features=json.loads((MAPS/'relief.json').read_text())
+
+
+@lru_cache(None)
+def image(key):
+    ext='.png' if key in leaf_maps or key=='lettering' else '.jpg'
+    im=bpy.data.images.load(str(MAPS/(key+ext)))
+    im.pack()
+    return im
+
+
+def material(key):
+    if key in materials:return materials[key]
+    m=bpy.data.materials.new('Garden | '+key)
+    materials[key]=m
+    m.use_nodes=True
+    t=m.node_tree
+    n=t.nodes
+    wire=t.links.new
+    bs=n.get('Principled BSDF')
+    bs.inputs['Roughness'].default_value=(.28 if key=='glazing' else .46 if key in metals else .88)
+    bs.inputs['Metallic'].default_value=.39 if key in metals else .18 if key=='glazing' else 0.
+    bs.inputs['Specular IOR Level'].default_value=.22
+    tint=n.new('ShaderNodeVertexColor')
+    tint.location=(-650,300)
+    tint.layer_name='Patina'
+    color=tint.outputs[0]
+    if key in pitch or key in leaf_maps or key in ('lettering','memorial'):
+        img=n.new("ShaderNodeTexImage")
+        img.image=image(key)
+        img.location=(-850,10)
+        blend=n.new("ShaderNodeMixRGB")
+        blend.blend_type='MULTIPLY'
+        blend.inputs[0].default_value=1.
+        blend.location=(-300,280)
+        wire(img.outputs[0],blend.inputs[1])
+        wire(color,blend.inputs[2])
+        color=blend.outputs[0]
+        if key in leaf_maps:
+            cut=n.new('ShaderNodeMath')
+            cut.operation='GREATER_THAN'
+            cut.location=(-400,-100)
+            cut.inputs[1].default_value=.4
+            wire(img.outputs[1],cut.inputs[0])
+            wire(cut.outputs[0],bs.inputs['Alpha'])
+            m.surface_render_method='DITHERED'
+            wire(color,bs.inputs['Emission Color'])
+            bs.inputs['Emission Strength'].default_value=.26
+        if key in pitch:
+            bump=n.new('ShaderNodeBump')
+            bump.location=(-325,-63)
+            bump.inputs['Strength'].default_value=.37 if key in ('kurkar','bark','lawn') else .23
+            bump.inputs['Distance'].default_value=.027 if key in ('kurkar','bark') else .009
+            wire(img.outputs[0],bump.inputs['Height'])
+            wire(bump.outputs[0],bs.inputs['Normal'])
+    if key not in leaf_maps:
+        wire(color,bs.inputs['Emission Color'])
+        bs.inputs['Emission Strength'].default_value={'bark':.32,'beacon':2.4}.get(key,.17)
+    wire(color,bs.inputs['Base Color'])
+    return m
+
+
+@lru_cache(None)
+def rgb(h):
+    return tuple(int(h[i:i+2],16) for i in (0,2,4))
+
+
+def vary(color,amount):
+    return tuple(min(255,max(1,p*amount)) for p in (rgb(color) if isinstance(color,str) else color))
+
+
+class Batch:
+    def __init__(self,key):
+        self.key=key
+        self.vertices=[]
+        self.faces=[]
+        self.uv=[]
+        self.colors=[]
+        self.smooth=[]
+
+    def put(self,pts,faces,color,uv=None,soft=False):
+        k=len(self.vertices)
+        self.vertices.extend(pts)
+        self.faces.extend(tuple(k+i for i in f) for f in faces)
+        self.smooth.extend([soft]*len(faces))
+        multi=isinstance(color,list)
+        c=None if multi else rgb(color) if isinstance(color,str) else color
+        step=pitch.get(self.key)
+        for j,face in enumerate(faces):
+            if multi:
+                c=rgb(color[j]) if isinstance(color[j],str) else color[j]
+            self.colors.extend([c]*len(face))
+            if uv is not None:
+                self.uv.extend(uv[i] for i in face)
+            elif step:
+                v=V(pts[face[0]])
+                n=(V(pts[face[1]])-v).cross(V(pts[face[2]])-v)
+                a=max(range(3),key=lambda i:abs(n[i]))
+                x=0 if a!=0 else 1
+                y=1 if a==2 else 2
+                sy=step*(.36 if self.key=='kurkar' else .44 if self.key=='wood' else 1.)
+                self.uv.extend((pts[i][x]/step,pts[i][y]/sy) for i in face)
+
+    def finish(self,owner,name):
+        if not self.faces:return
+        me=bpy.data.meshes.new(name)
+        ar=np.array(self.vertices,dtype=np.float32)
+        center=(np.min(ar,axis=0)+np.max(ar,axis=0))*.5
+        me.from_pydata((ar-center).tolist(),[],self.faces)
+        me.polygons.foreach_set('use_smooth',self.smooth)
+        colors=me.color_attributes.new(name="Patina",domain='CORNER',type='BYTE_COLOR')
+        rgba=np.ones((len(self.colors),4),dtype='f')
+        rgba[:,:3]=np.asarray(self.colors,dtype='f')/255.
+        colors.data.foreach_set("color_srgb",rgba.ravel())
+        if self.uv:
+            assert len(self.uv)==len(me.loops), (name,len(self.uv),len(me.loops))
+            layer=me.uv_layers.new(name="Detail")
+            layer.data.foreach_set('uv',np.asarray(self.uv,dtype='f').ravel())
+        me.materials.append(material(self.key))
+        me.update()
+        ob=bpy.data.objects.new(name+' · '+self.key,me)
+        owner.objects.link(ob)
+        ob.location=center
+        if owner==suites:
+            ob['zone']='sky'
+        park_meshes.append(ob)
+
+
+park_meshes=[]
+current=None
+offset=zero
+heading=0
+turn=Matrix.Identity(3)
+
+
+@contextmanager
+def part(owner,name):
+    global current
+    prev=current
+    current={}
+    yield
+    for mesh in current.values():
+        mesh.finish(owner,name)
+    current=prev
+
+
+@contextmanager
+def frame(pos,yaw=0,*,rigid=False):
+    global offset,heading,turn,unit
+    saved=(offset,heading,turn,unit)
+    offset=world(pos)
+    if rigid: unit=1
+    heading+=yaw
+    turn=Matrix.Rotation(heading,3,'Z')
+    try:
+        yield
+    finally:
+        offset,heading,turn,unit=saved
+
+
+def world(p):
+    # The layout grows horizontally, but rises, actors and human-scale props do not.
+    return offset+turn@V((unit*p[0],unit*p[1],p[2]))
+
+
+def geo(pts,faces,color,mat='paint',uv=None,soft=False):
+    if mat not in current:current[mat]=Batch(mat)
+    current[mat].put([world(p) for p in pts],faces,color,uv,soft)
+
+
+def box(c,size,color,mat='paint',axes=(X,Y,Z)):
+    a,b,d=[v*(l*.5) for v,l in zip(axes,size)]
+    p=V(c)
+    pts=[p+a*i+b*j+d*k for k in (-1,1) for i,j in ((-1,-1),(1,-1),(1,1),(-1,1))]
+    faces=[(3,2,1,0),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)]
+    if a.cross(b).dot(d)<0:faces=[f[::-1] for f in faces]
+    geo(pts,faces,color,mat)
+
+
+def beam(p,q,w,h,color,mat='paint'):
+    p,q=V(p),V(q)
+    d=q-p
+    a=d.normalized()
+    b=(Z if abs(a.z)<.97 else X).cross(a).normalized()
+    box((p+q)*.5,(d.length,w,h),color,mat,(a,b,a.cross(b)))
+
+
+def pipe(p,q,r,color,mat='paint',sides=8,end=None,cap=True):
+    p,q=V(p),V(q)
+    d=(q-p).normalized()
+    a=(Z if abs(d.z)<.9 else X).cross(d).normalized()
+    b=d.cross(a)
+    pts=[]
+    for c,width in [(p,r),(q,r if end is None else end)]:
+        pts.extend(c+(a*cos(i*tau/sides)+b*sin(i*tau/sides))*width for i in range(sides))
+    faces=[(i,(i+1)%sides,sides+(i+1)%sides,sides+i) for i in range(sides)]
+    if cap:faces += [tuple(reversed(range(sides))),tuple(range(sides,2*sides))]
+    geo(pts,faces,color,mat)
+
+
+def oval(c,r,col,mat='paint',n=10,levels=6):
+    c=V(c)
+    pts=[c+V((0,0,-r[2]))]
+    for j in range(1,levels):
+        a=pi*j/levels
+        pts.extend(c+V((r[0]*sin(a)*cos(i*tau/n),r[1]*sin(a)*sin(i*tau/n),-r[2]*cos(a))) for i in range(n))
+    k=len(pts)
+    pts.append(c+V((0,0,r[2])))
+    faces=[(0,1+(i+1)%n,1+i) for i in range(n)]
+    for j in range(levels-2):
+        base=1+j*n
+        for i in range(n):
+            a=base+i
+            b=base+(i+1)%n
+            faces.append((a,b,b+n,a+n))
+    faces.extend((k,k-n+i,k-n+(i+1)%n) for i in range(n))
+    geo(pts,faces,col,mat,soft=True)
+
+
+def decal(c,right,up,mat,color='FFFFFF',reps=(1,1),face=False):
+    p=V(c); a=V(right)*.5; b=V(up)*.5
+    pts=[p-a-b,p+a-b,p+a+b,p-a+b]
+    geo(pts,[(0,1,2,3)],color,mat,[(0,0),(reps[0],0),reps,(0,reps[1])],face)
+
+
+def relief(paths,x,y,z,w,h,d,c):
+    for path in paths:
+        n=len(path)
+        pts=[(x+w*i,y+off,z+h*j) for off in (0,d) for i,j in path]
+        faces=[tuple(range(n)),tuple(reversed(range(n,2*n)))]
+        faces+= [(i,n+i,n+(i+1)%n,(i+1)%n) for i in range(n)]
+        geo(pts,faces,c)
+
+
+def block(x,y,w,d,top,bottom=-.3,radius=False):
+    pos=world((x,y,0))
+    nav['blocks'].append([round(v,5) for v in [pos.x,pos.y,w*unit/2,0 if radius else d*unit/2,heading,top+pos.z,bottom+pos.z]])
+
+
+def ground_rect(x,y,w,d,z,slope=0):
+    p=world((x,y,z))
+    nav['surfaces'].append([round(v,6) for v in [*p,w*unit/2,d*unit/2,heading,slope/unit]])
+
+
+def ramp(x,y,w,d,z,h,color='DDD5BF'):
+    a=V((0,d,h)).normalized()
+    box((x,y,z+h/2-.079),(w,math.hypot(d,h),.16),color,'lime',(X,a,X.cross(a)))
+    ground_rect(x,y,w,d,z+h/2,h/d)
+
+
+def steps(x,y,w,n,going,rise,level=0):
+    for i in range(n):
+        z=level+rise*(i+1)
+        cy=y+going*(i+.5)
+        box((x,cy,(z-.04)/2),(w,going,z+.04),'E7DFCA','aggregate')
+        box((x,cy-going*.5+.02,z-.021),(w+.011,.072,.042),'EBE1C7','lime')
+        ground_rect(x,cy,w,going,z)
+
+
+def rail(a,b,h=.94,rows=2,mat='F5F2E7',width=.041):
+    a,b=V(a),V(b)
+    length=(b-a).length
+    count=max(1,ceil(length/1.87))
+    for j in range(count+1):
+        p=a.lerp(b,j/count)
+        beam(p,p+h*Z,.046,.046,mat,'aluminium')
+    for k in range(rows):
+        v=h*(1-k*.83/rows)
+        beam(a+Z*v,b+Z*v,width,width if rows<4 else .108,mat,'aluminium')
+
+
+def curb(points,closed=True,sz=.16):
+    for p,q in zip(points,points[1:]+points[:1] if closed else points[1:]):
+        a=V((*p,0)); b=V((*q,0)); d=(b-a).normalized()
+        out=V((d.y,-d.x,0))
+        n=max(1,round((b-a).length*unit/.59))
+        for j in range(n):
+            r=a.lerp(b,j/n)+d*.004
+            s=a.lerp(b,(j+1)/n)-d*.004
+            h=sz+u(-.009,.006)
+            poly=[t+out*(o/unit)+Z*z for t in [r,s] for o,z in [(-.108,-.035),(.132,-.035),(.132,.042),(.042,h),(-.108,h)]]
+            faces=[(i,i+5,5+(i+1)%5,(i+1)%5) for i in range(5)]
+            faces.extend([(0,1,2,3,4),(9,8,7,6,5)])
+            geo(poly,faces,vary('D6CDB5',u(.78,1.09)),'lime')
+
+
+def flat(points,z,c,mat):
+    geo([(x,y,z) for x,y in points],[tuple(range(len(points)))],c,mat)
+
+
+def plan(x,y):
+    # Approximate metres from the supplied drawing, not geographic coordinates.
+    return ((x-640)/16,(444-y)/16)
+
+
+def outline(coords):
+    return [plan(x,y) for x,y in coords]
+
+
+def clamp(k):
+    return max(0,min(1,k))
+
+
+def distance(points,x,y):
+    return min(((x-p[0])*(q[1]-p[1])-(y-p[1])*(q[0]-p[0]))/-math.dist(p,q)
+               for p,q in zip(points,points[1:]+points[:1]))
+
+
+lawn=outline([(168,550),(182,582),(202,595),(535,574),(592,569),(665,526),
+              (765,378),(772,354),(771,338),(756,317),(734,311),(556,308),
+              (374,314),(264,321),(210,330),(174,353)])
+plaza=outline([(667,575),(921,562),(908,353),(854,366),(748,458),(672,553)])
+column=plan(442,435)
+mound=(*column,13.45,7.26,1.57,3.52)
+nav['lawn']=[[x*unit,y*unit] for x,y in lawn]
+nav['plaza']=[[x*unit,y*unit] for x,y in plaza]
+nav['column']=[v*unit for v in column]
+nav['mound']=[*(v*unit for v in mound[:4]),mound[4],mound[5]*unit]
+nav['starts']=[[x*unit,y*unit] for x,y in [(4.18,-6.21),(5.36,-7.25),(3.2,-5.37),(5.79,-5.22)]]
+
+
+def hill(x,y):
+    edge=distance(lawn,x,y)
+    if edge<0:return 0.
+    cx,cy,rx,ry,h,run=mound
+    blend=clamp(edge/run)
+    roll=exp(-((x-cx)/rx)**2-((y-cy)/ry)**2)
+    return .127+(h*roll+.086+.036*cos(.55*x+.29*y))*blend*(1.81-.81*blend)
+
+
+def land():
+    with part(base,'Soil / foundations'):
+        box((0,0,-.193),(129,126,.31),'D3D0BD','loam')
+        path=outline([(98,656),(620,633),(620,888),(678,888),(674,631),
+                      (1191,609),(1188,552),(1014,552),(975,512),(960,54),
+                      (875,54),(884,257),(797,270),(441,262),(106,250)])
+        flat(path,0,'F6F3EB','aggregate')
+        flat(plaza,.042,'FBECDD','brick')
+        curb(plaza,sz=.083)
+        curb(lawn)
+        for poly in [path[:3],path[3:5]+[plan(772,627)],outline([(822,624),(1190,609)]),
+                     path[6:10],path[10:15],path[14:]+path[:1]]:
+            curb(poly,False)
+        flat([(-.37,-11.73),(2.1,-11.7),(2.35,-10.55),(1.14,-9.34),(.42,-9.37),(-.15,-10.02)],
+             .009,'BDBCB8','aggregate')
+        block(-33.16,-1.87,.51,28,1.5)
+        block(-10.29,12.55,49.21,.31,1.64)
+        block(-1.53,-19.58,.19,15.2,1.7)
+        block(2.46,-19.4,.19,15.2,1.7)
+        block(14.87,18.51,.24,12.77,1.42)
+        block(21.3,12.89,.22,22.4,1.45)
+        block(23.9,-6.25,7.47,.11,1.18)
+        block(31.99,-6.25,4.19,.11,1.18)
+        block(27.22,-10.57,13.97,.13,1.18)
+    with part(greens,'Lawn / rising ground'):
+        # A radial grid follows the exact bevelled kerb instead of intersecting the path.
+        perimeter=[]
+        for p,q in zip(lawn,lawn[1:]+lawn[:1]):
+            n=ceil(math.dist(p,q)/.31)
+            perimeter.extend([(p[0]+(q[0]-p[0])*j/n,p[1]+(q[1]-p[1])*j/n) for j in range(n)])
+        pts=[]
+        faces=[]
+        tint=[]
+        count=len(perimeter)
+        def vertex(x,y):return (x,y,hill(x,y))
+        pts.append(vertex(*column))
+        for i in range(1,40):
+            t=i/39
+            for j,(x,y) in enumerate(perimeter):
+                p=vertex(column[0]+(x-column[0])*t*.9995,column[1]+(y-column[1])*t*.9995)
+                pts.append(p)
+                a=1+(i-1)*count+j
+                b=1+(i-1)*count+(j+1)%count
+                faces.append((a-count,a,b,b-count) if i>1 else (0,a,b))
+                x,y,z=p
+                k=.55+.13*sin(x*.43+sin(y*.3))+.17*cos(y*.84+x*.59)+.15*cos(x*.22-y*.25)
+                tint.append((min(255,171+72*k),min(255,211+57*k),max(103,189-75*k)))
+        geo(pts,faces,tint,'lawn',soft=True)
+    with part(base,'Fallen leaves / path'):
+        for _ in range(2860):
+            x,y=u(-33,20.5),u(-11.71,11.21)
+            if distance(lawn,x,y)>0 or distance(plaza,x,y)>0:continue
+            if min(abs(x-19.6),abs(y+11.4),abs(y-11),abs(x+31))>1.7 and R.random()<.9:continue
+            a=u(0,tau)
+            p=V((x,y,.016))
+            d=V((cos(a),sin(a),0))*u(.019,.064)
+            b=Z.cross(d)*.38
+            geo([p-d,p-b,p+d,p+b,p+Z*.014],[(0,1,4),(1,2,4),(2,3,4),(3,0,4)],
+                choice(['89613C','A3784A','957641','563F2C','D39B42','AC8E56','747431']))
+
+
+def rock(c,r,aspect,high,mat='chalk'):
+    pts=[]
+    count=R.randint(7,11)
+    for j,(k,h) in enumerate([(.85,-.22),(1,.26),(.94,.77),(.73,1)]):
+        for i in range(count):
+            a=i*tau/count+u(-.16,.16)
+            f=k*r*u(.85,1.12)
+            pts.append(V(c)+V((cos(a)*f,sin(a)*f*aspect,high*(h+u(-.076,.076)))))
+    faces=[]
+    for j in range(3):
+        for i in range(count):
+            a=j*count+i
+            b=j*count+(i+1)%count
+            faces.extend([(a,b,b+count),(a,b+count,a+count)])
+    faces.append(tuple(range(3*count,4*count)))
+    geo(pts,faces,[vary('FFEACD',u(.78,1.1)) for _ in faces[:-1]]+['FFFCED'],mat)
+
+
+def landmarks():
+    with part(greens,'Limestone / seats'):
+        for x,y,r in [(-6.62,-4.74,.57),(-12.53,-6,.51),(-18.42,-4,.65),
+                      (-16.08,-1.27,.52),(-10.01,-.33,.6),(-22.13,-3.6,.56),(-15.4,4.36,.59)]:
+            z=hill(x,y)
+            with frame((x,y,z),rigid=True):
+                rock((0,0,-.045),r,u(.58,.89),u(.27,.397))
+                block(0,0,r*1.55,r,.41,radius=True)
+    with part(greens,"Stele / figure in relief"),frame((*column,hill(*column)-.054),radians(102.7),rigid=True):
+        w,h=.987,4.045
+        box((0,0,h/2),(w,.305,h),'F8F6F0','lime')
+        decal((0,-.154,h/2),X*w,Z*h,'memorial')
+        profile=max(features['figure'],key=len)
+        relief([profile],-w/2,-.218,0,w,h,.061,'292E36')
+        for a,b in [((-.115,0,3.07),(.216,0,3.16)),((-.11,0,3.07),(.22,0,3.027))]:
+            pipe((a[0],-.224,a[2]),(b[0],-.224,b[2]),.0034,'C4B9A5','iron',5)
+        block(0,0,w,.34,h)
+
+
+def ribbon_front(width,side=False):
+    w=width
+    box((0,0,1.42),(w,.23,1.35),'E1D8B8','lime')
+    box((0,0,4.47),(w,.23,1.4),'E7DFC6','lime')
+    for i in range(round(w/.32)):
+        x=-w/2+(i+.5)*.32
+        for z in (1.44,4.47):
+            box((x,-.124,z),(.309,.028,1.31 if z<2 else 1.341),vary('EADFC6',u(.924,1.065)),'lime')
+    box((0,-.081,5.175),(w+.025,.16,.061),'AC9D86','aluminium')
+    box((0,.51,2.918),(w,.06,1.82),'333F3F','glazing')
+    for z,h in [(2.14,.071),(3.076,.142),(3.15,.042),(3.701,.06)]:
+        box((0,.247 if z==3.076 else .316,z),(w,.655 if z==3.076 else .34,h),
+            'C4BCAA' if z==3.076 else '2D3434','aluminium')
+    n=round(w/1.01)
+    step=w/n
+    for j in range(n):
+        x=-w/2+(j+.5)*step
+        box((x,.423,2.573),(step-.065,.043,.78),choice(['354446','56605D','787D73','303C40','555C5B']),'glazing')
+        box((x,.4,3.451),(step-.067,.071,.446),'253137','glazing')
+        box((x-step/2,.343,2.954),(.07,.137,1.635),'242A2F','iron')
+        if j%5 not in (1,):
+            for row in range(7):
+                box((x,.387,2.27+row*.096),(step-.12,.03,.081),choice(['646761','565D58','535654']),'iron')
+    for j in range(round(w/4)+1):
+        x=-w/2+j*w/round(w/4)
+        box((x,.17,2.951),(.265,.52,1.79),'716D61','lime')
+    for i in range(round(w/1.56)):
+        x=-w/2+.72+1.56*i
+        box((x,.308,.397),(1.37,.082,.65),'262B2A','iron')
+        for j in range(7):box((x+(j-3)*.176,.247,.38),(.018,.04,.68),'5F5647','iron')
+
+
+def clinic():
+    with part(building,"Pavilion / stone fins"),frame((*plan(1017,320),0),-pi/2):
+        w,d=22.625,8.563
+        box((0,d/2+.29,2.47),(w-1.08,d-.58,5.28),'B4A88D','lime')
+        box((0,d/2,5.023),(w,d,.27),'E4DBC5','lime')
+        block(0,d/2,w,d,5.26)
+        ribbon_front(w)
+        with frame((w/2,d/2,0),pi/2):
+            ribbon_front(d,True)
+            box((2.03,-.112,2.934),(4.46,.15,1.84),'ECE3CD','lime')
+            pipe((-.11,-.253,.71),(-.11,-.253,5.16),.053,'CCBF9F','lime')
+        with frame((-w/2,d/2,0),-pi/2):
+            ribbon_front(d,True)
+        with frame((9.14,-.209,4.46),rigid=True):
+            box((0,0,0),(4.244,.129,1.264),'C3CACB','aluminium')
+            for outlines,col in zip(features['sign'],['095BA1','E65734']):
+                relief(outlines,-1.91,-.145,-.566,3.93,1.149,.081,col)
+        for i in [-1,1]:
+            box((i*5,3.11,5.53),(1.62,1.65,.97),'E8E3D6','lime')
+            for j in range(6):box((i*5,2.24,5.27+j*.11),(1.36,.05,.062),'97988C')
+    with part(building,'Terrace / open stair and ramp'):
+        box((29.04,-4.623,.514),(6.12,2.146,1.144),'C7BDAB','lime')
+        ground_rect(29.04,-4.623,6.12,2.146,1.086)
+        for x1,x2 in ((25.98,27.6),(29.9,32.1)):
+            block((x1+x2)/2,-5.695,x2-x1,.12,2.012)
+            rail((x1,-5.695,1.09),(x2,-5.695,1.09),.99,5)
+            box(((x1+x2)/2,-5.696,.496),(x2-x1,.08,.975),'4E4B45','lime')
+        steps(28.75,-7.586,2.3,6,.315,.181)
+        for x in [27.6,29.9]:
+            rail((x,-7.586,.16),(x,-5.696,1.125),.94,5)
+            block(x,-6.641,.096,1.94,2.08)
+        with frame((22.92,-4.59,0),-pi/2):
+            ramp(0,0,1.66,6.12,0,1.086,'ECE8DA')
+            for side in [-1,1]:
+                rail((side*.8,-3.06,0),(side*.8,3.06,1.086),.944,5)
+                block(side*.8,0,.085,6.12,1.86)
+        rail((32.08,-5.69,1.09),(32.08,-3.55,1.09),.97,5)
+        block(32.08,-4.62,.09,2.15,2.11)
+        with frame((24.65,-5.91,0),-pi/2,rigid=True):
+            box((0,0,1.021),(.99,.46,2.046),'C3B89E','lime')
+            block(0,0,.99,.46,2.052)
+            box((0,-.245,1.63),(.941,.047,.593),'FFF9EB')
+            decal((0,-.271,1.714),X*.82,Z*.238,'lettering')
+            for j in range(2):box((.023,-.273,1.488-.055*j),(.53-j*.08,.011,.024),'D9673F')
+            box((-.33,-.273,1.455),(.136,.012,.137),'DE693B')
+            pipe((-.33,-.286,1.455),(-.33,-.297,1.455),.042,'FFEED8')
+
+
+def run():
+    land()
+    landmarks()
+    clinic()
+    architecture()
+    streets()
+    planting()
+    furnish()
+    apartments()
+    deliver()
+
+
+plaster='EFE7D4'
+alabaster='FFFAED'
+shutters=['EEEBDF','E2DED2','CAC8BD','D2D3CD','E6E5DC']
+
+
+def window(x,z,w,h,shutter,grille=False):
+    base=z-h/2
+    box((x,-.036,z),(w+.168,.085,h+.164),'857F72')
+    box((x,-.085,z),(w+.085,.069,h+.082),choice(shutters),'aluminium')
+    box((x,-.131,z),(w,.039,h),choice(['52636A','36484F','353D3E','24363A','4D5251']),'glazing')
+    box((x,-.136,base-.065),(w+.25,.225,.082),'E9E4D9','lime')
+    for dx in (-.47,.011,.47):
+        box((x+dx*w,-.17,z),(.044,.084,h),'EDEDE3','aluminium')
+    if shutter>.06:
+        n=max(1,int(h*shutter/.112))
+        h0=z+h*.5
+        bg=choice(shutters)
+        for i in range(n):
+            box((x,-.194,h0-(i+.5)*.112),(w-.076,.062,.103),vary(bg,u(.91,1.04)))
+    if grille:
+        for i in range(int(w/.127)+1):
+            box((x-w*.48+i*.124,-.296,z),(.016,.027,h+.064),'E2E2D8','aluminium')
+        for t in (-.39,.24):
+            box((x,-.294,z+h*t),(w+.077,.028,.041),'F1EFE7','aluminium')
+
+
+def condenser(x,z):
+    box((x,-.43,z),(.897,.43,.582),'F0EEE3','lime')
+    for i in (-1,1):
+        box((x+.3*i,-.366,z-.339),(.046,.756,.061),'756E59','iron')
+        beam((x+.3*i,-.698,z-.364),(x+.3*i,-.027,z-.747),.036,.029,'716753','iron')
+    pipe((x-.11,-.639,z),(x-.11,-.676,z),.232,'6A7475','iron',16)
+    pipe((x-.11,-.678,z),(x-.11,-.703,z),.081,'CFD2C4','aluminium',9)
+    for i in range(-3,4):
+        box((x-.11+i*.055,-.696,z),(.015,.02,.461),'EBE8DA','aluminium')
+    box((x+.314,-.669,z+.129),(.144,.02,.052),'688584')
+
+
+def flag(x,y,z,w=.67,h=1.12):
+    def point(a,b):
+        return (x+(a-.5)*w,y-.075*cos(a*tau*1.73+b*.8)-b*.18,z-h*b+.038*sin(6*a+2*b))
+    for low,high,col in [(0,.085,'FFFFFF'),(.085,.184,'2D6EC7'),(.184,.82,'FFFEF7'),(.82,.919,'2C69B5'),(.919,1,'FFFFFF')]:
+        steps=12
+        pts=[point(i/steps,low+(high-low)*j/4) for j in range(5) for i in range(steps+1)]
+        faces=[(i,i+13,i+14,i+1) for j in range(4) for i in range(j*13,j*13+12)]
+        geo(pts,faces,col,'paint',soft=True)
+    for s in (-1,1):
+        tri=[(.5+s*.249*sin(a*tau/3),.5+s*.157*cos(a*tau/3)) for a in range(3)]
+        for a,b in zip(tri,tri[1:]+tri[:1]):
+            line=[V(point(a[0]+(b[0]-a[0])*i/8,a[1]+(b[1]-a[1])*i/8))-Y*.008 for i in range(9)]
+            for p,q in zip(line,line[1:]):pipe(p,q,.011,'2164B7',sides=5)
+
+
+def balcony(x,z,w,style,busy):
+    d=1.22 if style!=1 else 1.03
+    color=choice(['E7DCC0','EDE6CF','FFFFFA','E4DECB'])
+    box((x,-d/2,z-.092),(w,d,.207),color,'lime')
+    front=.64 if style==0 else .375
+    box((x,-d,z+front*.5),(w,.162,front),color,'lime')
+    box((x,-d,z+front-.012),(w+.048,.196,.057),'DCCFB7','lime')
+    for side in (-1,1):
+        box((x+side*(w*.5-.065),-d*.5,z+front*.5),(.146,d,front),color,'lime')
+    rail_color=choice(['DADCCF','4A5555','E6E6DB']) if style==0 else 'E6E5DC'
+    for j in range(3):
+        v=z+front+(.45 if style==0 else .615)*(1-j/3)
+        box((x,-d-.04,v),(w+.034,.045,.046),rail_color,'aluminium')
+        for side in [-1,1]:
+            box((x+side*w/2,-d/2,v),(.04,d,.046),rail_color,'aluminium')
+    for j in range(6):
+        box((x+(j/5-.5)*w,-d-.04,z+front+.284),(.038,.045,.65 if style!=0 else .516),rail_color,'aluminium')
+    if busy:
+        for _ in range(R.randint(1,4)):
+            sx=x+u(-.39,.39)*w
+            pot=choice(['B76543','77614A','FBF0D1','806448'])
+            pipe((sx,-d+.24,z+front-.094),(sx,-d+.24,z+front+.17),.105,pot,sides=8,end=.158)
+            for j in range(4):
+                p=V((sx+u(-.115,.115),-d+.19+u(-.07,.12),z+front+.22))
+                decal(p,V((cos(j*2),sin(j*2),0))*.56,Z*u(.38,.78),'shrub','CBE69C')
+    if R.random()<.14:
+        for j in range(4):
+            box((x-.71+j*.467,-d-.087,z+.718),(.384,.052,u(.34,.707)),
+                choice(['616D76','E2D9CA','DCCAB7','667C94','A7958C']))
+
+
+def apartment(name,pos,yaw,width,depth,floors,style,steps_at=False,far=False):
+    with part(horizon if far else homes,name),frame((*pos,0),yaw):
+        color=choice(['D7CBA9','E9E2C9','D6BA94']) if style==2 else choice(['F3EEDD','EEE9DE','E7DECE','FBF5DA'])
+        lh=2.97
+        stilt=2.51
+        top=stilt+lh*floors
+        box((0,depth/2,(stilt+top)*.5),(width,depth,top-stilt),color,'lime')
+        box((0,depth/2,top+.084),(width+.16,depth+.13,.22),'E2D7C1','lime')
+        box((0,depth*.56,1.16),(width*.956,depth*.781,2.77),'B8AE9A','lime')
+        box((0,1.11,1.382),(width*.97,.113,2.29),'656455','lime')
+        box((0,depth*.5,2.493),(width+.031,depth+.138,.27),'D4CBB7','lime')
+        pillars=max(4,int(width/3.1))
+        for i in range(pillars+1):
+            x=(i/pillars-.5)*(width-.434)
+            box((x,.19,1.187),(.321,.57,2.71),color,'lime')
+            box((x,.16,2.22),(.614,.62,.36),'D8D2BA','lime')
+            if i!=pillars:
+                box((x+(width-.434)/pillars/2,.95,1.214),((width-.434)/pillars-.43,.041,2.347),'3B3932')
+        block(0,depth/2,width,depth,top)
+        n=round((width-2.6)/4.2)
+        span=(width-2.6)/n
+        for level in range(floors):
+            z=stilt+lh*level+.18
+            if style==1:
+                balcony(.64,z,width*.696,1,level%2==1)
+            for j in range(n):
+                x=(j-(n-1)/2)*span
+                shutter=choice([0,.08,.22,.43,.68,.92,1,1]) if level>0 else choice([.48,.81,.92])
+                open_bay=style==0 and j%3!=0
+                if style==1:open_bay=abs(x)<width*.33
+                if style==2:open_bay=j==1 and level>1
+                if far:
+                    box((x,-.07,z+1.27),(2.15,.152,1.46),choice(['505C5C','C0BEB1','969C94','665E50']),'glazing')
+                    box((x,-.21,z+.54),(2.67,.46,.196),'E7DECA','lime')
+                    continue
+                if open_bay:
+                    window(x,z+1.22,span*.688,2.21,shutter,level<1)
+                    if style!=1:balcony(x,z,span*.862,style,R.random()<.47)
+                else:
+                    window(x,z+1.45,span*.447,1.32,shutter,level<1)
+                if R.random()<.39:
+                    condenser(x+span*.374,z+u(.83,1.36))
+                if not open_bay and j%2==0:
+                    window(x-span*.391,z+1.37,.57,1.03,.98)
+            if style==0 and level==1 and name.startswith('07'):
+                flag((1-(n-1)/2)*span+.53,-1.311,z+1.15)
+            if style==1 and level==2:
+                flag(1.09,-1.119,z+1.57)
+        for k in (-1,1):
+            x=k*(width/2-.53)
+            pipe((x,-.17,.034),(x,-.17,top+.31),.058,'C3BCAB','lime',7)
+            box((x,-.064,(top+stilt)*.5),(.192,.077,top-stilt),'DAD5C2','lime')
+            for level in range(floors):
+                z=stilt+lh*level+1.47
+                box((x,-.153,z),(.26,.168,.154),'B6AD98','iron')
+            with frame((k*width/2,depth/2,0),k*pi/2):
+                for zlevel in range(floors):
+                    z=stilt+zlevel*lh
+                    for dx in (-depth*.27,.12,depth*.268):
+                        if far:
+                            box((dx,-.036,z+1.5),(1.42,.084,1.2),'676D66','glazing')
+                        else:
+                            window(dx,z+1.64,1.38 if dx!=.12 else .65,1.27,choice([.25,.6,.9,.98]),zlevel==0)
+                            if R.random()<.21:condenser(dx+.68,z+.54)
+        if style==1:
+            gable=[(-width/2,0,top),(width/2,0,top),(width/2,0,top+.377),
+                   (2.2,0,top+3.21),(-3.3,0,top+3.21),(-width/2,0,top+.48)]
+            geo([V(v)+Y*t for t in (0,depth) for v in gable],
+                [tuple(range(6)),tuple(reversed(range(6,12)))]+[(i,i+6,(i+1)%6+6,(i+1)%6) for i in range(6)],color,'lime')
+            window(-.4,top+1.41,2.62,1.44,.42)
+            balcony(-.41,top,5.24,1,False)
+            box((-.4,-1.01,top+2.34),(5.61,2.11,.057),'CBC4A8','aluminium')
+            for i in range(5):box((-2.95+1.26*i,-2,top+1.21),(.067,.067,2.36),'E6E3CD')
+        else:
+            box((0,depth*.56,top+.763),(width*.51,depth*.61,1.45),color,'lime')
+            if style==2:box((0,-.52,top+.32),(width+.6,1.61,.157),'92553D','wood')
+        roof=top+(3.25 if style==1 else 1.54)
+        for i in range(3):
+            x=i*2.22-2.5
+            pipe((x,depth*.49,roof),(x,depth*.49,roof+1.31),.328,'EAE5D8','lime',10)
+            box((x,depth*.49-1.21,roof+.48),(1.16,1.68,.099),'44535B','glazing',
+                (X,V((0,.86,.51)),V((0,-.51,.86))))
+        pipe((2.6,4,roof),(2.6,4,roof+2.38),.019,'6C6558','iron',5)
+        for i in range(3):box((2.6,4,roof+2.34-.246*i),(1.5-.27*i,.036,.03),'635F55','iron')
+        if steps_at:
+            box((0,-.31,2.42),(6.1,1.28,.51),'B4AC9D','lime')
+            box((0,.63,1.5),(2.35,.086,1.89),'374441','glazing')
+            for k in (-1,0,1):
+                box((1.13*k,.57,1.52),(.076,.083,1.89),'B9B4A3','aluminium')
+            box((0,-.993,2.46),(.355,.038,.25),'197F89')
+            beam((-.078,-1.019,2.533),(.065,-1.019,2.533),.024,.024,'E8EFED')
+            beam((.065,-1.019,2.533),(-.024,-1.019,2.377),.024,.024,'E8EFED')
+            for k in [-1,1]:
+                box((k*2.42,-.374,1.182),(.36,.53,2.267),plaster,'lime')
+            steps(0,-3.72,2.63,4,.34,.157)
+            box((0,-1.18,.274),(4.97,2.36,.712),'DED9C5','lime')
+            ground_rect(0,-1.18,4.97,2.36,.632)
+            for k in [-1,1]:
+                rail((k*1.31,-3.794,.109),(k*1.31,-2.365,.63),.94,2,width=.046)
+                rail((k*1.31,-2.365,.63),(k*1.31,-.66,.63),.94,2,width=.046)
+                block(k*1.31,-2.196,.096,3.1,1.522)
+                box((k*1.45,-2.174,.36),(.25,2.67,.933),'E0C7AB','lime')
+                block(k*1.45,-2.17,.253,2.68,.83)
+            box((0,-4.78,.009),(2.46,2.12,.044),'EFEADD','aggregate')
+
+
+def architecture():
+    with part(homes,'Kindergarten | exterior'),frame((*plan(254,233),0)):
+        w,d=12.65,10.21
+        box((0,d/2,1.63),(w,d,3.42),'E9DCC5','lime')
+        box((0,d/2,3.44),(w+.2,d+.2,.24),'DCD3BF','lime')
+        box((0,d/2,3.59),(w-.74,d-.74,.097),'CABFA7','lime')
+        block(0,d/2,w,d,3.68)
+        for i in range(5):
+            x=(i-2)*2.416
+            window(x,1.816,1.74,1.27,.16)
+            box((x,-.35,2.69),(2.09,.73,.127),'659B85','green enamel')
+    apartment('North 1 | cream gable',plan(496,241),0,14.81,10.1,4,1)
+    apartment('North 2 | ochre balconies',plan(749,237),0,11.56,10.28,5,2)
+    apartment('South 1 | shutters',plan(287,667),pi+.037,11.64,10.1,5,0)
+    apartment('South 2 | long balconies',plan(509,661),pi+.037,11.6,10.2,4,1)
+    apartment('07 | Garden steps',plan(798,667),pi,11.65,10.16,4,0,True)
+    apartment('South 4 | sand',plan(1004,647),pi+.037,11.59,10.37,5,2)
+    for name,cx,cy in [('Distant court',-37,39),('Across the road',-8,40),
+                       ('Ochre skyline',32,40),('Western skyline',-47,-29)]:
+        apartment(name,(cx,cy),0,18.3,10,5,2,far=True)
+    apartment('Beyond the pavilion',(42.32,9.4),-pi/2,17.6,10.8,6,2,far=True)
+
+
+def rubble_wall(a,b,h=.58):
+    start=V((*a,0)); dest=V((*b,0))
+    length=(dest-start).length
+    with frame(start,atan2(b[1]-a[1],b[0]-a[0])):
+        box((length*.5,0,.5*h),(length,.338,h),'D2C39F','kurkar')
+        block(length/2,0,length,.39,h)
+        for j in range(3):
+            w=length/ceil(length/.286)
+            for i in range(ceil(length/.286)):
+                pos=(w*(i+.5)+u(-.035,.035),-.164+u(-.046,.046),h*(.24+j*.31)+u(-.027,.027))
+                axes=Matrix.Rotation(u(-.43,.43),3,'Y')
+                box(pos,(w*u(.88,1.05),u(.109,.211),u(.123,.214)),
+                    choice(['B39974','DDCA9F','C6B288','A78964','CCAE79','E0C9A1']),'kurkar',
+                    (axes@X,Y,axes@Z))
+
+
+def car(x,y,yaw,shade):
+    with frame((x,y,0),yaw,rigid=True):
+        box((0,0,.412),(1.79,4.31,.591),shade)
+        box((0,-.43,.778),(1.81,3.37,.29),shade)
+        box((0,.09,1.016),(1.686,2.81,.58),'415259','glazing')
+        box((0,.15,1.386),(1.62,2.61,.132),shade)
+        for s in [-1,1]:
+            for t in [-1,1]:
+                pipe((s*.747,t*1.4,.326),(s*.926,t*1.4,.326),.328,'2D3232','iron',14)
+                pipe((s*.927,t*1.4,.326),(s*.936,t*1.4,.326),.225,'9E9C92','aluminium',12)
+                box((s*.61,t*2.171,.623),(.421,.04,.184),'EFEAC5' if t<0 else 'C44839')
+                beam((s*.811,t*1.030,1.411),(s*.84,t*1.43,.709),.078,.078,shade)
+            box((s*.848,.16,1.1),(.062,.09,.59),shade)
+
+
+def streets():
+    with part(garden,'Limestone / retaining walls'):
+        for x1,x2,y in [(-30.2,-16.52,-13.51),(-15.1,-1.42,-12.94),
+                        (2.55,8.26,-11.816),(11.46,28.5,-11.49)]:
+            rubble_wall((x2,y),(x1,y),.612)
+        for x,y,w,d in [(5.45,-12.91,5.77,2.07),(14.01,-12.8,5.21,2.59),
+                        (-22.5,-14.21,13.32,1.46),(-8.06,-13.63,13.12,1.58)]:
+            box((x,y,.217),(w,d,.512),'EADCB7','loam')
+            block(x,y,w,d,.469)
+    with part(garden,'Green fence / screened service court'):
+        for i in range(13):
+            x=-30.05+i*1.03
+            box((x,12.31,.932),(1.022,.119,1.849),vary('346947',u(.78,1.12)),'green enamel')
+            for j in range(6):
+                box((x+(j-2.5)*.164,12.24,.94),(.049,.064,1.837),'437953','green enamel')
+        block(-23.87,12.31,13.31,.2,1.86)
+        for s in [-1,1]:
+            box((-23.8+s*6.62,17.8,.94),(.114,10.92,1.89),'326C4A')
+    with part(horizon,'Street beyond / silhouettes'):
+        with frame((10,-.19,0),-pi/2):
+            box((10.82,29.37,-.07),(38.66,7.92,.13),'81858A','aggregate')
+            box((9.62,25.67,.008),(8.97,1.84,.11),'C6C7BE','aggregate')
+            for x in range(4,17):
+                box((x,26.58,.057),(.99,.186,.135),'983E31' if x%2==0 else 'DDD8C2')
+            for x,c in [(3.8,'8B9B9D'),(8.72,'F0ECE3'),(13.84,'B1B4A3')]:car(x,27.89,pi/2,c)
+            box((8.68,30.72,1.415),(10.28,2.5,2.49),'99B9A0')
+            box((8.68,29.423,1.83),(10.1,.095,.947),'3A494E','glazing')
+            for x in range(4,14):box((x,29.302,1.83),(.079,.045,.977),'53544A')
+        box((0,-27.32,-.08),(82,6.22,.136),'928D85','aggregate')
+        box((0,26.99,-.08),(82,6.22,.136),'928D85','aggregate')
+        for x in (-17.5,-8.56,.48,9.15,16.56,23.16):
+            car(x,-26.4,pi/2,choice(['B8C2C4','65747A','F4F5F3']))
+            car(x+2,25.71,-pi/2,choice(['BCC5C3','BCAE8A','F0F0EA']))
+    with part(garden,'Garden / overhead utility lines'),frame((1.24,3.86,0),-pi/2):
+        for y in [-7.81,6.43,18.42]:
+            pipe((15.13,y,0),(15.13,y,5.38),.069,'63574B','iron',7)
+            block(15.13,y,.16,.16,5.367, radius=True)
+            box((15.13,y,5.035),(.631,.085,.07),'504F42','iron')
+        for a,b in [(-7.81,6.43),(6.43,18.42)]:
+            for j in range(5):
+                pts=[(15.03+.07*j,a+(b-a)*i/20,5.26-j*.106-(.361+.065*j)*sin(i*pi/20)) for i in range(21)]
+                for p,q in zip(pts,pts[1:]):pipe(p,q,.013,'393A36','iron',4,cap=False)
+                pipe(pts[0],(19.92,a-1,5.44+j*.065),.013,'393A36','iron',4,cap=False)
+
+
+def bench(x,y,yaw=0,weathered=False):
+    steel='45433B'
+    wood='C1C0C0' if weathered else 'C7997C'
+    with frame((x,y,0),yaw,rigid=True):
+        block(0,0,1.97,.595,.945)
+        for a in (-.729,.729):
+            for k in [-1,1]:
+                pipe((a,.205*k,.012),(a,0,.365),.028,steel,'iron')
+                box((a,.203*k,.02),(.187,.089,.033),steel,'iron')
+            pipe((a,0,.15),(a,.026,.431),.049,steel,'iron')
+            beam((a,.244,.405),(a,.401,.958),.046,.034,steel,'iron')
+            beam((a,-.241,.396),(a,.307,.396),.05,.056,steel,'iron')
+        for i in range(6):
+            box((0,-.232+i*.087,.446+.014*cos(i*tau/5)),(1.98,.074,.041),vary(wood,u(.8,1.12)),'wood')
+        for i in range(5):
+            z=.56+i*.09
+            y0=.237+i*.026
+            box((0,y0,z),(1.98,.04,.079),vary(wood,u(.86,1.14)),'wood',
+                (X,V((0,.958,-.286)),V((0,.286,.958))))
+            for k in [-1,1]:
+                pipe((k*.729,y0-.026,z),(k*.729,y0-.035,z),.009,'A9A394','iron',6)
+
+
+def bin_at(x,y,green=False):
+    with frame((x,y,0),rigid=True):
+        block(0,0,.48,.48,.967,radius=True)
+        pipe((0,0,0),(0,0,.69),.076,'243F39','iron')
+        pipe((0,0,.319),(0,0,.83),.192,'1B412D' if green else '393833','iron',18,.229)
+        pipe((0,0,.795),(0,0,.92),.258,'C8BA53' if green else '666865','paint',18,.265)
+        if not green:
+            for j in range(13):
+                a=tau*j/13
+                with frame((0,0,0),a):box((.217,0,.525),(.055,.092,.601),'AA7971','wood')
+        pipe((0,0,.926),(0,0,.929),.232,'272727','iron',18)
+
+
+def lamp(x,y):
+    with frame((x,y,0),rigid=True):
+        block(0,0,.246,.246,3.84,radius=True)
+        pipe((0,0,0),(0,0,3.29),.075,'235343','green enamel',10,.055)
+        pipe((0,0,.01),(0,0,.35),.101,'304B40','green enamel')
+        pipe((0,0,3.25),(0,0,3.454),.061,'324B3D','iron',9,.185)
+        oval((0,0,3.67),(.24,.24,.257),'E7D8A0','paint',14,8)
+        pipe((0,0,3.86),(0,0,3.93),.174,'515848','green enamel',12,.066)
+
+
+def pigeon(x,y,a):
+    z=.042 if distance(plaza,x,y)>0 else 0
+    index=len(nav['pigeons'])
+    home=world((x,y,z))
+    nav['pigeons'].append([*home,round(a,5)])
+    root=bpy.data.objects.new(f'Pigeon {index+1:02}',None)
+    life.objects.link(root)
+    root.empty_display_size=.015
+    root['birdIndex']=index
+    root.location=home
+    root.rotation_euler.z=a
+    park_meshes.append(root)
+
+    @contextmanager
+    def body_part(name,pivot):
+        with part(life,root.name+' / '+name),frame((0,0,0),rigid=True):
+            yield
+        ob=park_meshes[-1]
+        ob.data.transform(Matrix.Translation(ob.location-V(pivot)))
+        ob.location=pivot
+        ob['piece']=name
+        ob.parent=root
+
+    with body_part('body',(0,0,.14)):
+        plumage=choice(['7A8693','838584','586071','606D7B'])
+        oval((0,.026,.133),(.073,.13,.078),plumage,'paint',12,7)
+        oval((0,-.045,.174),(.052,.063,.072),'335D57','paint',10,6)
+        for j in range(-2,3):
+            beam((j*.01,.091,.15),(j*.019,.232-.003*j*j,.11),.026,.016,'3A4457')
+    with body_part('head',(0,-.042,.172)):
+        oval((0,-.059,.214),(.045,.048,.056),'504765','paint',10,6)
+        oval((0,-.078,.242),(.044,.051,.045),'435262','paint',12,8)
+        pipe((0,-.102,.243),(0,-.156,.224),.015,'37333E',sides=7,end=.003)
+        oval((0,-.125,.245),(.011,.012,.007),'D6CFC8',n=7,levels=4)
+        for s in (-1,1):
+            oval((s*.04,-.091,.25),(.005,.01,.01),'F5B143',n=8,levels=5)
+            oval((s*.045,-.093,.251),(.004,.006,.006),'111522',n=6,levels=4)
+    with body_part('feet',(0,0,.086)):
+        for s in (-1,1):
+            pipe((s*.027,0,.01),(s*.027,.014,.088),.006,'B3514D',sides=5)
+            for j in (-1,0,1):
+                pipe((s*.027,0,.011),(s*.027+j*.013,-.031,.006),.004,'CE6A57',sides=5)
+    for s in [-1,1]:
+        with body_part('left' if s>0 else 'right',(.049*s,-.026,.174)):
+            oval((.129*s,.003,.163),(.109,.072,.034),'97A5B7',n=11,levels=5)
+            for j in range(8):
+                end=(s*(.37-j*.024+.012*sin(.76*j)),.003+j*.024,.146-.002*j)
+                start=(s*(.146-.005*j),-.036+.014*j,.164)
+                beam(start,end,.037,.011,choice(['596575','4C586B','647386','414D60']))
+            for j in (0,1):
+                beam((s*(.136+.04*j),-.057,.193),(s*(.092+.04*j),.063,.188),.017,.008,'2A3141')
+        wing=park_meshes[-1]
+        wing.rotation_euler.z=s*1.38
+        wing.scale=(.65,.48,1)
+
+
+def furnish():
+    with part(props,'Benches / wood and cast iron'):
+        bench(3.94,-11.119,pi+.041)
+        bench(14.62,-10.61,pi+.04)
+        bench(26.15,-9.99,pi)
+        bench(19.86,1.22,-pi/2,True)
+        bench(19.96,-1.66,-pi/2,True)
+        bench(-9.32,8.71,pi,True)
+        bench(-21.67,8.32,pi,True)
+        bench(-19,-12.38,pi)
+        bench(-29.82,-1.94,pi/2)
+        bench(-15.8,10.96,0)
+        bench(-1.28,8.98,pi)
+    with part(props,'Bins / park signs'):
+        for x,y,g in [(5.68,-11.11,False),(19.75,3.3,False),(-7.73,8.54,True),(-19.41,8.61,True),(-26.27,-12.29,False)]:
+            bin_at(x,y,g)
+        with frame((7.64,6.47,.122),radians(-28),rigid=True):
+            pipe((0,0,0),(0,0,2.46),.034,'1A4A36','green enamel')
+            pipe((0,.043,2.13),(0,-.04,2.13),.336,'245B3B','green enamel',24)
+            for s in (-1,1):
+                pipe((0,s*.04,2.13),(0,s*.048,2.13),.287,'F7F3EA','paint',24)
+                for k,w in enumerate([.26,.35,.29]):
+                    box((0,s*.054,2.269-k*.045),(w,.008,.014),'326E4C')
+                oval((.047,s*.056,2.044),(.086,.008,.044),'333635')
+                box((-.041,s*.057,2.084),(.076,.015,.036),'333635')
+                beam((-.138,s*.071,1.961),(.138,s*.071,2.179),.021,.018,'C54B43')
+                box((.114,s*.074,.915),(.186,.164,.266),'D59D22','green enamel')
+            block(0,0,.21,.21,2.31,radius=True)
+    with part(props,'Globe lamps / deep green'):
+        for p in [(18.03,-10.92),(6.39,-11.58),(-3.78,-12.36),(-18.4,-12.94),
+                  (-24,11.84),(-12,11.53),(-1.87,11.36),(-32.95,1.91),(20.26,8.36),(20.3,-6.1)]:
+            lamp(*p)
+    with part(props,'Picnic table / shaded court'),frame((11.76,9.87,0),.11,rigid=True):
+        for j in range(6):box((0,-.36+.143*j,.801),(2.04,.137,.056),'D7BC98','wood')
+        for s in (-1,1):
+            for k in range(2):
+                box((0,s*(.613+k*.151),.474),(2.046,.139,.049),'DEC6A4','wood')
+            box((s*.7,0,.398),(.091,1.68,.112),'D1B08C','wood')
+            for a in (-1,1):
+                beam((s*.712,a*.53,0),(s*.712,a*.167,.793),.09,.091,'BF996F','wood')
+        block(0,0,2,1.66,.847)
+    for x,y in [(3.12,-8.84),(3.56,-8.57),(5.81,-9.18),(9.45,-7.99),
+                (10.36,-7.76),(13.23,-7.92),(12.31,-9.1),(10.95,-8.1),(15.3,1.15),
+                (14.65,1.62),(14.37,1.76),(13.94,.25),(12.2,-.55),(10.26,-3.2),
+                (7.92,-4.44),(8.61,-4.32)]:
+        pigeon(x,y,u(-pi,pi))
+
+
+def spray(foot,angle,wide,tall,bend,kind,tint):
+    direction=V((cos(angle),sin(angle),0))
+    tangent=Z.cross(direction)
+    center=V(foot)
+    tip=center+Z*tall+direction*bend
+    geo([center-tangent*(wide*.43),center+tangent*(wide*.43),
+         tip+tangent*(wide*.58),tip-tangent*(wide*.58)],
+        [(0,1,2,3)],tint,kind,[(0,.002),(1,.002),(1,.992),(0,.992)])
+
+
+def trunk(path,radii,col,n):
+    pts=[];uv=[];faces=[]
+    along=0
+    for j,(p,r) in enumerate(zip(path,radii)):
+        d=(path[min(len(path)-1,j+1)]-path[max(0,j-1)]).normalized()
+        a=V((d.z,0,-d.x)).normalized()
+        if a.length_squared<.7:a=X
+        b=d.cross(a).normalized()
+        if j:along+=(p-path[j-1]).length
+        for k in range(n):
+            t=k*tau/n
+            pts.append(p+(a*cos(t)+b*sin(t))*r*u(.9,1.13))
+            uv.append((k/n*2,along*.38))
+            if j:
+                i=(j-1)*n+k; l=(j-1)*n+(k+1)%n
+                faces.append((i,l,l+n,i+n))
+    geo(pts,faces,col,'bark',uv,True)
+
+
+def tree(x,y,h,spread,seed,fine=False,far=False,old=False):
+    saved=R.getstate()
+    R.seed(seed)
+    foot=V((x,y,max(.038,hill(x,y))))
+    r=h*(.035 if old else .022)*u(.92,1.18)
+    kind='jacaranda' if fine else 'foliage'
+    count=R.randint(3,5) if not far else 4
+    fork=h*u(.121,.307)
+    p=foot+V((u(-.52,.48),u(-.68,.52),fork))
+    block(x,y,r*2.5,r*2.5,fork*1.42+foot.z,radius=True)
+    with part(canopy,'Tree %02d / %s'%(seed,'fine canopy' if fine else 'evergreen')):
+        trunk([foot-Z*.18,foot+Z*.32,foot.lerp(p,.63)+V((.11,-.06,0)),p],
+              [r*1.57,r,r*.86,r*.807],'D7C8AF',10)
+        if not far:
+            for j in range(6):
+                a=tau*j/6
+                end=foot+V((r*cos(a)*2.52,r*sin(a)*2.62,-.105))
+                trunk([foot+Z*(.64*r),foot.lerp(end,.55)+Z*.04,end],[r*.61,r*.32,.043],'CABFA6',5)
+        for j in range(count):
+            angle=(j+u(-.24,.24))*tau/count
+            outward=V((cos(angle),sin(angle),0))
+            radial=outward*spread
+            tangent=Z.cross(outward)
+            end=foot+radial*u(.39,1.01)+Z*h*u(.56,.85)
+            mid=p.lerp(end,.57)+radial*u(-.14,.13)+tangent*u(-.98,.97)
+            start=foot.lerp(p,u(.53,1.02)) if j else p
+            br=start.lerp(mid,.4)+V((u(-.4,.4),u(-.35,.35),u(-.06,.29)))
+            top=mid.lerp(end,.63)+Z*.27+tangent*u(-.47,.38)
+            trunk([start-Z*r*.45,br,mid,top,end],
+                  [r*.72,r*.528,r*.354,r*.181,.019],'DED2CA',8 if not far else 5)
+            if not far:
+                for i in range(3):
+                    section=br.lerp(mid,u(.13,.96))
+                    off=section+tangent*u(-1.46,1.31)+outward*u(-.28,1.71)+Z*u(.56,1.47)
+                    twig=off+tangent*u(-.91,.81)+Z*u(.41,1.5)
+                    trunk([section,off,twig],[r*.192,r*.106,.016],'DAC9B7',5)
+                    for k in range(4):
+                        tip=twig+V((u(-1.02,1.12),u(-1.09,1.02),u(-.37,.88)))
+                        pipe(off,tip,.019,'453D2C',sides=4,end=.004,cap=False)
+                        spray(tip,u(0,tau),u(1.44,2.09),1.17,.74,kind,'C2D496')
+            for k in range(2 if far else 4):
+                t=mid.lerp(end,u(.05,.94))
+                tip=t+radial*u(-.36,.36)+tangent*spread*u(-.43,.43)+Z*h*u(.054,.276)
+                c=t.lerp(tip,.52)+outward*u(-.71,.53)
+                trunk([t,c,tip],[r*.255,r*.186,.023],'D6CDBC',5)
+                for l in range(1 if far else 2):
+                    second=tip+V((u(-.28,.28)*spread,u(-.28,.28)*spread,u(-.066,.114)*h))
+                    pipe(c,second,.053,'493C2F',sides=4,end=.012,cap=False)
+                    for q in range(6):
+                        a=angle+q*2.4+u(-.22,.22)
+                        w=spread*u(.34,.67)*(1.36 if far else 1)
+                        o=second+V((u(-.28,.28),u(-.28,.28),u(-.24,.24)))*w
+                        shade=choice(['ABBC83','ACB791','BCCA98','CCDF9F','B7D087','EBEB8C'] if fine
+                                     else ['85AF95','97AB91','98B389','B0C392','9ECD9B','769982'])
+                        spray(o-.32*w*Z,a,w,w*u(.49,.91),w*u(-.72,.64),kind,
+                              vary(shade,clamp((o.z/h)*.57+.58)))
+            if not far:
+                for q in range(8):
+                    t=mid.lerp(end,u(.1,1))
+                    f=t+outward*u(-1.02,1.07)+tangent*u(-1.42,1.56)+Z*u(.54,1.63)
+                    pipe(t,f,.024,'463932',sides=4,end=.005,cap=False)
+                    spray(f,u(0,tau),u(1.12,2.23),u(.73,1.55),u(-1.31,1.19),kind,'B6CD87')
+        for q in range(12 if far else 22):
+            p0=foot+V((u(-.37,.37)*spread,u(-.37,.37)*spread,h*u(.68,.934)))
+            spray(p0,q*2.4,spread*.71,h*.192,u(-2.29,2.58),kind,choice(['CDDA8E','CADD91','A6C88E']))
+    R.setstate(saved)
+
+
+def hedge(a,b,h,w,z=0,solid=True):
+    x,y=a
+    length=math.dist(a,b)
+    with frame((x,y,z),atan2(b[1]-y,b[0]-x)):
+        if solid:block(length/2,0,length,w,h*.72)
+        count=ceil(length/.325)
+        for j in range(count):
+            x=(j+.5)*length/count
+            for i in range(6):
+                p=V((x+u(-.158,.158),u(-.45,.45)*w,u(-.16,.09)*h))
+                spray(p,i*2.41+u(0,.5),u(.9,1.3)*max(w,1.13),u(.95,1.26)*h,
+                      u(-.33,.37)*w,'shrub',choice(['8AA381','8AB186','A6B375','ACC08D','AFE3B3']))
+            if h>.62:
+                for side in (-1,1):
+                    spray(V((x,side*w*.24,h*.73)),pi*.5*side,w*1.26,h*.246,w*.443,'foliage','B2C391')
+        if h>.5:
+            box((length/2,0,h*.41),(length,.64*w,.57*h),'284020')
+
+
+def palm(x,y,h):
+    with frame((x,y,0)):
+        block(0,0,.57,.57,h,radius=True)
+        pipe((0,0,0),(0,0,h),.27,'AC987A','bark',12,.194)
+        for j in range(ceil(h/.22)):
+            for k in range(5):
+                a=k*tau/5+j*.573
+                d=V((cos(a),sin(a),0))
+                center=(.223-.032*j*.22/h)*d+Z*(.12+j*.22)
+                tip=center+d*.108+Z*.232
+                geo([center-Z.cross(d)*.134,center+Z.cross(d)*.134,tip,center-Z*.15+d*.048],
+                    [(0,1,2),(0,3,1)],choice(['77624A','5D4A3B','907451','8D6E51']),'bark')
+        for i in range(30):
+            yaw=i*2.4
+            d=V((cos(yaw),sin(yaw),0))
+            b=Z.cross(d)
+            a=u(-.69,1.17)
+            reach=u(1.93,3.31)*cos(a)
+            height=2.96*sin(a)
+            tint=choice(['A2BE83','C3D4A0','CBCB82','ADC498'] if a>-.4 else ['9D9665','8B8C57'])
+            pts=[];uv=[];faces=[]
+            for k in range(6):
+                t=k/5
+                c=d*reach*t+Z*(h+height*t+.716*sin(pi*t))
+                for l in (-1,1):
+                    pts.append(c+b*l*.421)
+                    uv.append(((l+1)*.5,t))
+                if k:
+                    j=k*2
+                    faces.append((j-2,j,j+1,j-1))
+                    pipe((pts[j-2]+pts[j-1])/2,c,.031,'847744',sides=4,end=.018,cap=False)
+            geo(pts,faces,tint,'palm',uv)
+
+
+def banana(x,y,height):
+    with frame((x,y,.396)):
+        for j in range(11):
+            a=j*2.399
+            d=V((cos(a),sin(a),0))
+            b=Z.cross(d)
+            stem=height*u(.32,.72)
+            reach=height*u(.2,.56)
+            tip=d*reach*.21+Z*stem
+            pipe((u(-.14,.14),u(-.19,.19),0),tip,.045,'586E31',sides=5,end=.021)
+            for k in (-1,1):
+                col=choice(['48702E','436821','3D6A2B','599137','438042'])
+                for m in range(11):
+                    pts=[]
+                    for t in [m/11,(m+.979)/11]:
+                        spine=tip+d*reach*t+Z*(t*.64+sin(pi*t)*height*.154)
+                        edge=spine+b*k*max(.012,sin(pi*t)**.71)*.296-Z*.102
+                        pts.extend([spine,edge])
+                    geo(pts,[(0,1,3,2)],vary(col,u(.91,1.17)))
+
+
+def planting():
+    trees=[(2.86,-11.75,9.45,5.13,True,True),(7.71,-11.24,10.5,4.07,True,False),
+           (13.02,-11.03,10.78,5.99,True,True),(21.18,-10.63,9.31,4.94,False,True),
+           (29.96,-10.77,10.72,4.97,False,False),(19.15,-6.89,10.41,5.11,True,True),
+           (31.67,-6.08,9.67,5.53,False,True),(20.94,3.62,9.63,5.7,True,True),
+           (22.2,5.17,11.9,4.83,False,False),(5.91,7.39,12.38,4.16,True,True),
+           (13.28,10.87,12.01,5.9,True,False),(-1.75,11.52,8.41,4.97,True,False),
+           (-22.71,12,9.22,5.15,True,False),(-29.98,11.4,12.59,6.21,False,True),
+           (-33,5.75,11.47,6.54,False,False),(-33.74,-.25,14.18,7.55,False,True),
+           (-30.74,-9.91,10.01,5.31,True,False),(-25.3,-13.4,10.56,5.38,False,True),
+           (-15.81,-13.24,9.9,4.3,False,False),(-8.97,-12.73,7.55,3.46,True,False),
+           (-1.71,-12.12,9.3,4.58,True,False),(14.03,18.59,10.73,4.33,False,False)]
+    for i,(x,y,h,r,f,old) in enumerate(trees):tree(x,y,h,r,i+1,f,False,old)
+    for i,(x,y) in enumerate([(-32,19),(-32,17),(-17.27,15),(-14,11.84),(-35.8,7),(-34,13),
+                               (-36,3),(-34,-7),(-31,-12),(-15.64,-17),(-1.98,-19),
+                               (21.48,12.56),(21,23),(5,32),(21,32),(8,34),(-17,28)]):
+        tree(x,y,u(7.6,12.96),u(4.1,6.4),i+30,i%3==0,True)
+    with part(beds,'Two palms / court'):
+        palm(22.31,.97,9.67)
+        palm(20.74,-5.92,8.68)
+    with part(beds,'Bananas / planted balconies'):
+        for x,y in [(12.58,-12.71),(13.65,-12.66),(7.37,-12.18),(-24.61,-14.11),
+                    (-16.74,-13.46),(-11.89,11.96)]:
+            banana(x,y,u(3.07,4.38))
+    with part(beds,'Ligustrum / long clipped hedge'):
+        for start,end,h,w,z in [((2.69,-11.91),(8.26,-11.91),1.006,.97,.479),
+              ((11.63,-11.63),(28.6,-11.63),.94,.983,.501),
+              ((-27.5,-13.59),(-16.7,-13.59),1.1,.89,.402),
+              ((-14.91,-12.99),(-1.52,-12.99),1.06,.9,.447),
+              ((-1.78,-24.33),(-1.82,-12.42),1.47,.87,.07),
+              ((2.65,-23.57),(2.67,-12.11),1.18,.82,.03),
+              ((-33.81,-10.56),(-33.54,10.362),1.19,.974,.04),
+              ((-30.55,11.81),(-25.29,11.83),.956,1.13,.03),
+              ((-20.6,11.96),(-9.64,11.77),1.128,1.16,.04),
+              ((-8.31,11.81),(12.39,11.72),1.09,.976,.042),
+              ((20.69,4.11),(20.52,22.33),1.42,1.13,.01),
+              ((14.98,12.37),(14.78,24.11),1.12,.86,.08),
+              ((-26.19,6.83),(-17.42,7.12),.474,.82,.17),
+              ((-14.1,7.87),(-7.84,7.92),.462,.861,.17),
+              ((-3.29,7.83),(2.61,7.61),.436,.832,.156)]:
+            hedge(start,end,h,w,z)
+    with part(beds,'Groundcover / sage and myrtle'):
+        for i in range(170):
+            x,y=u(20.71,23.42),u(-3.53,5.74)
+            h=u(.24,.894)
+            for k in range(4):
+                spray(V((x,y,.057)),k*1.56,h*1.86,h,u(-.39,.46),'shrub',choice(['A1B9A7','889B78','B0CCCC','ACC7B4']))
+        hedge((21.45,-3.49),(21.57,6.17),.56,1.62,.01,False)
+        for x,y in [(-34.91,3.32),(-25.25,11.96),(-30.7,10.26),(-33.86,-7.34),(-34,-13.35),(-35.2,-17.93),(13.84,11.82)]:
+            for i in range(65):
+                spray(V((x+u(-1.5,1.5),y+u(-1.25,1.25),0)),i*1.18,u(1.4,2.76),u(1.9,4.56),u(-1.86,1.69),'foliage','8A9D78')
+        for j in range(30):
+            x=-35+u(-1.96,.34)
+            y=-18+j*1.39
+            for i in range(24):
+                spray(V((x+u(-1,1),y+u(-1,1),u(0,3.77))),i*1.73,u(1.5,3.28),u(1.95,4.43),u(-2.12,2.26),'foliage','879E7F')
+        for x,y in [(-34.22,4),(-34.74,-2),(-24.33,12.02),(-16.66,13.34),(14.22,17.39),(-15.4,-13.21)]:
+            pipe((x,y,0),(x,y,5),.125,'674831',sides=6,end=.06)
+            for j in range(52):
+                t=j/52
+                w=2.76*(1-t)**.5
+                spray(V((x,y,1.3+8*t)),j*2.4,w*1.04,1.81,w*.38,'shrub','657F7E')
+    with part(greens,'New grass / clumps'):
+        for _ in range(5100):
+            x,y=u(-29.51,8.3),u(-9.42,8.43)
+            if distance(lawn,x,y)<.176:continue
+            p=V((x,y,hill(x,y)-.018))
+            h=u(.041,.099)
+            shade=choice(['D3EB95','E6DE94','B6DD84','B1D28D','C7D387'])
+            spray(p,u(0,pi),h*1.91,h,.017,'tuft',shade)
+
+
+def lift(x,y,z,yaw):
+    with frame((x,y,z),yaw,rigid=True):
+        nav['doors'].append([*world((0,-.91,0)),round(pi-heading,6)])
+        # A mint arch identifies the game portals on both sides of each link.
+        box((0,0,1.31),(1.73,.13,2.62),'1A4746','green enamel')
+        for s in (-1,1):
+            box((s*.39,-.089,1.2),(.755,.062,2.39),'315C56','green enamel')
+            box((s*.796,-.153,1.26),(.073,.09,2.52),'73FFE1','beacon')
+            for h in (1.54,1.89):
+                beam((0,-.169,h),(s*.321,-.169,h-.203),.056,.069,'B5FFEA','beacon')
+        box((0,-.154,2.512),(1.66,.094,.07),'79FFE1','beacon')
+        box((0,-.58,.022),(1.68,1.038,.044),'326457','green enamel')
+        box((0,-1.082,.048),(1.67,.068,.025),'A5FFE8','beacon')
+        block(0,0,1.75,.26,2.59)
+
+
+def pot(x,y,z,scale=1):
+    pipe((x,y,z),(x,y,z+.47*scale),.194*scale,'CD774F',sides=12,end=.266*scale)
+    pipe((x,y,z+.41*scale),(x,y,z+.484*scale),.274*scale,'F5AE7D',sides=12)
+    for i in range(6):
+        spray(V((x,y,z+.43*scale)),i*2.4,.9*scale,u(.79,1.51)*scale,u(.12,.67)*scale,
+              'shrub',choice(['DAF7C2','BEE0AE','BAD494']))
+    block(x,y,.51*scale,.51*scale,z+.75*scale,radius=True)
+
+
+def suite(index,tone):
+    # Local origin at the back wall; all six suites have a continuous gallery.
+    with part(suites,f'Loft {index+1} / walls'):
+        for x,w in [(-4.04,2.92),(-.15,.84),(4.94,1.12)]:
+            box((x,-7.7,1.95),(w,.24,3.9),tone,'lime')
+            block(x,-7.7,w,.24,3.9)
+        for x,w,bottom,h in [(-1.575,2.03,2.76,1.14),(2.32,4.14,0,.76),(2.32,4.14,3.02,.88)]:
+            box((x,-7.7,bottom+h/2),(w,.24,h),tone,'lime')
+            block(x,-7.7,w,.24,bottom+h,bottom)
+        box((2.32,-7.7,.762),(4.23,.423,.078),'F8EDCF','lime')
+        for x in (.302,4.35):
+            box((x,-7.68,1.938),(.078,.33,2.3),'355563','aluminium')
+        for x in (-2.546,-.591):
+            box((x,-7.704,1.38),(.09,.37,2.786),'9C7141','wood')
+        for x in (-5.5,5.5):
+            if x<0 and index%3!=0:continue
+            box((x,-3.8,1.95),(.212,7.6,3.9),'FFF1D8','lime')
+            block(x,-3.8,.212,7.61,3.92)
+        box((0,-.024,1.95),(11,.24,3.9),'FFE4B9','lime')
+        block(0,-.024,11,.24,3.9)
+        box((0,-4,4.01),(11,8.33,.22),'FFF4DC','lime')
+        block(0,-4,11,8.33,4.12,3.905)
+        for i in range(10):
+            box((i*1.16-5.22,-4,3.81),(.109,7.56,.167),'C58453','wood')
+        lift(0,-.2,0,0)
+    with part(suites,f'Loft {index+1} / lounge'):
+        box((-3.31,-3.47,.012),(3.92,4.33,.022),tone)
+        for k in (-1,1):
+            box((-3.31+1.78*k,-3.47,.026),(.072,4.22,.007),'FFF3DD')
+            box((-3.31,-3.47+k*2.042,.026),(3.62,.075,.007),'FFF3DD')
+        box((-4.67,-3.36,.296),(1.174,3.57,.517),'895740','wood')
+        box((-5.11,-3.36,.752),(.37,3.53,.872),tone)
+        block(-4.67,-3.36,1.24,3.66,1.11)
+        for k in (-1,0,1):
+            box((-4.56,-3.36+k*1.057,.554),(.89,1.013,.271),vary(tone,1.12))
+            oval((-4.901,-3.36+k*1.045,.932),(.201,.465,.328),choice(['FFDE96','F4F4DD',tone]))
+        for k in (-1,1):
+            box((-4.679,-3.36+k*1.71,.634),(1.09,.189,.524),tone)
+        pipe((-2.66,-3.39,.029),(-2.66,-3.39,.466),.172,'58483A','wood',10)
+        pipe((-2.66,-3.39,.463),(-2.66,-3.39,.524),.61,'FFE1B4','wood',20)
+        block(-2.66,-3.39,1.21,1.21,.531,radius=True)
+        for j in range(3):
+            box((-2.73+.03*j,-3.41,.544+j*.054),(.31,.43,.052),['41706B','FA8344','FFD997'][j])
+        for j in range(3):
+            box((-2.97+j*.961,-.165,2.05),(.833,.051,1.16),'644325','wood')
+            box((-2.97+j*.961,-.204,2.05),(.752,.041,1.08),['EAC56B',tone,'63879B'][j])
+            pipe((-2.97+j*.961,-.226,2.235),(-2.97+j*.961,-.249,2.235),.217,'FFF2CD',sides=24)
+        for j in range(5):
+            box((4.973,-2.38,.17+j*.51),(.62,3.24,.088),'9D6940','wood')
+            for i in range(15):
+                h=u(.13,.396)
+                box((4.916,-3.73+.188*i,.22+j*.51+h/2),(.309,.14,h),
+                    choice(['D39564','416264','C04B39','D6A035',tone,'FCDE9F']))
+        block(4.973,-2.38,.67,3.24,2.64)
+        for y in (-4,-.765):
+            box((4.98,y,1.33),(.62,.088,2.624),'805032','wood')
+        for x in (-2.9,2.29):
+            pipe((x,-3.82,3.91),(x,-3.82,3.02),.017,'293331')
+            pipe((x,-3.82,2.84),(x,-3.82,3.13),.358,'ECAB51',sides=16,end=.106)
+            oval((x,-3.82,2.828),(.128,.128,.086),'FFF5CA')
+        pot(4.57,-6.76,0)
+        pot(-4.5,-6.82,0,.86)
+
+
+def sky_court():
+    floor=3.24
+    with part(suites,'Sky Court / tiled plaza'):
+        box((0,0,-.132),(41,38,.264),'A1CEC2','lime')
+        for i in range(-10,11):
+            box((i*1.91,0,.006),(.043,16,.008),'FDE2B7')
+        for j in range(-4,5):
+            box((0,j*1.91,.006),(40.5,.043,.006),'FDE2B7')
+        for radius,color in [(5.31,'F9DE9E'),(5.18,'497779'),(4.77,'F0B06B'),(4.62,'64A398')]:
+            z=.04-.004*radius
+            pipe((0,0,z-.011),(0,0,z),radius,color,sides=72)
+        for x in (-11.32,-5.43,5.43,11.32):
+            for y in (-3.37,3.37):
+                h=1.22 if abs(x)>8 else .79
+                box((x,y,h*.5),(2.06,1.39,h),'E7AB77','lime')
+                box((x,y,h),(2.21,1.53,.121),'F5DEC8','lime')
+                block(x,y,2.22,1.53,h+.06)
+                for i in range(16):
+                    spray(V((x+u(-.84,.84),y+u(-.49,.49),h)),i*2.4,1.15,.64,.56,'shrub','CAE19D')
+        for x in (-20,20):
+            box((x,0,2.46),(.316,37.6,4.92),'FFD694','lime')
+            block(x,0,.32,37.6,4.94)
+            for j in range(-8,9):
+                box((x,2.15*j,5.91),(.326,.324,2.77),'467B7F','aluminium')
+            box((x,0,7.28),(.363,37.72,.23),'567673','aluminium')
+    colors=['C26C4B','4A9991','6593B7','CE8D41','51899C','BE7966']
+    for k,s in enumerate((1,-1)):
+        with part(suites,'Sky Court / sun gallery'),frame((0,0,0),0 if s==1 else pi):
+            box((0,13.39,floor*.5),(39.97,10.78,floor),'F5DCBC','lime')
+            ground_rect(0,13.39,39.97,10.78,floor)
+            box((0,8.11,floor-.12),(39.98,.41,.257),'C1644B')
+            block(0,8,33.32,.21,floor)
+            box((0,8.01,floor+.294),(33.38,.25,.59),'FBDBA5','lime')
+            block(0,8.01,33.38,.251,floor+1.135)
+            rail((-16.67,7.99,floor+.52),(16.67,7.99,floor+.52),.572,2,'426870')
+            for side in (-1,1):
+                x=18.335*side
+                steps(x,1.7,3.25,18,.35,.18)
+                rail((side*16.728,1.7,.152),(side*16.728,8.09,floor),.91,2,'435956')
+                block(side*16.728,4.844,.138,6.52,floor+1.064)
+                box((side*18.28,18.65,floor+.61),(3.51,.269,1.257),'E8935F','lime')
+                block(side*18.28,18.65,3.51,.269,floor+1.248)
+            for x in [-11,0,11]:
+                pot(x-4.32,9.471,floor,.889)
+                pot(x+4.42,9.471,floor,.789)
+                for i in range(9):
+                    box((x-4.44+i*1.108,10.176,6.814),(1.116,1.81,.157),
+                        colors[k*3+int((x+11)/11)] if i%2 else 'FFF4D1')
+                for dx in (-5.14,5.14):
+                    box((x+dx,10,5),(.172,.172,3.61),'D7B78C','lime')
+                    block(x+dx,10,.172,.172,6.87)
+        for j,x in enumerate((-11,0,11)):
+            with frame((x,18.622*s,floor),0 if s==1 else pi):
+                suite(k*3+j,colors[k*3+j])
+    nav['starts']=[[-9.28,13.86,pi],[-1.72,-13.86,0],[12.72,13.86,pi],[-12.72,-13.86,0]]
+
+
+def apartments():
+    global nav
+    with part(portals,'Lift / arrival'):
+        for x,y,h in [(-9,10.983,0),(6.807,10.872,0),(-21.88,-12.555,0),
+                      (-8,-12.09,0),(9.875,-13.56,.632),(22.94,-10.741,0)]:
+            lift(x,y,h,pi if y<0 else 0)
+    park=nav
+    nav={'blocks':[],'surfaces':[],'bounds':[-19.94,-18.64,19.94,18.64],'doors':[],'scale':1}
+    with frame((0,0,0),rigid=True):
+        sky_court()
+    park['court']=nav
+    nav=park
+
+
+views={
+    'court':('01  |  Under the canopy',(.46,-9.81,1.56),(24.25,-4.26,-.135),23),
+    'lawn':('02  |  April on the hill',(1.55,-10.41,1.609),(-8.8,1.82,2.35),23),
+    'path':('03  |  South path',(-2.71,-10.44,1.59),(-24.3,-11.11,-.15),23),
+    'stair':('04  |  Garden stairs',(16.55,-4.62,1.61),(10.03,-12.07,2.29),38),
+    'reverse':('05  |  The way back',(7.54,10.49,1.63),(-8.84,-3.05,2.21),23),
+    'sign':('06  |  Ribbon windows',(6.87,-8.35,1.66),(23.39,-1.06,2.89),61),
+    'overview':('07  |  The garden', (24.41,-22.92,48.63),(-4.35,.16,1.61),29),
+    'earl':('08  |  Earl at the park',(.21,-9.12,2.44),(21.46,4.49,-1.83),23),
+    'marker':('09  |  Relief',(-2.98,5.17,2.25),(-12.38,.58,3.91),40),
+    'plan':('10  |  Layout',(-1.1875,.65625,75),(-1.1875,.65625,0),35),
+}
+
+
+def daylight():
+    world=bpy.data.worlds.new("Spring | filtered daylight")
+    scene.world=world
+    world.use_nodes=True
+    t=world.node_tree
+    bg=t.nodes.get('Background')
+    sky=t.nodes.new('ShaderNodeTexEnvironment')
+    sky.location=(-620,90)
+    sky.image=image('april')
+    t.links.new(sky.outputs[0],bg.inputs['Color'])
+    bg.inputs['Strength'].default_value=1.31
+    day=bpy.data.lights.new('Sun | through the branches','SUN')
+    day.energy=2.26
+    day.angle=radians(3.25)
+    day.color=(1.,.918,.805)
+    o=bpy.data.objects.new(day.name,day)
+    studio.objects.link(o)
+    o.location=(10,-7,25)
+    o.rotation_euler=V((-.16,-.11,-1.16)).to_track_quat('-Z','Y').to_euler()
+    cameras={}
+    for key,(name,eye,target,focal) in views.items():
+        data=bpy.data.cameras.new(name)
+        if key=='earl':
+            x,y=nav['starts'][0]
+            eye=(x-3.97,y-2.91,eye[2])
+            target=(x+17.28,y+10.7,target[2])
+        else:
+            eye=(eye[0]*PLAN_SCALE,eye[1]*PLAN_SCALE,eye[2]*(PLAN_SCALE if key=='overview' else 1))
+            target=(target[0]*PLAN_SCALE,target[1]*PLAN_SCALE,target[2])
+        data.lens=focal
+        data.clip_start=.036
+        data.clip_end=500
+        data.passepartout_alpha=1.
+        ob=bpy.data.objects.new(name,data)
+        studio.objects.link(ob)
+        ob.location=eye
+        ob.rotation_euler=(V(target)-V(eye)).to_track_quat('-Z','Y').to_euler()
+        if key=='plan':
+            data.type='ORTHO'
+            data.ortho_scale=1242/16*PLAN_SCALE
+            ob.rotation_euler=(0,0,0)
+        cameras[key]=ob
+    scene.camera=cameras['earl']
+    scene.render.engine='CYCLES'
+    scene.cycles.samples=48
+    scene.cycles.max_bounces=5
+    scene.cycles.diffuse_bounces=2
+    scene.cycles.glossy_bounces=2
+    scene.cycles.transparent_max_bounces=31
+    scene.cycles.use_denoising=True
+    scene.cycles.adaptive_threshold=.043
+    scene.render.resolution_x=1920
+    scene.render.resolution_y=1080
+    scene.render.resolution_percentage=100
+    scene.render.image_settings.file_format='PNG'
+    scene.render.image_settings.color_mode='RGB'
+    scene.view_settings.view_transform='AgX'
+    scene.view_settings.look='AgX - Medium High Contrast'
+    scene.view_settings.exposure=.48
+    scene.render.filepath='//Courtyard.png'
+    sky_scene.world=world
+    sky_scene.collection.objects.link(o)
+    sky_scene.unit_settings.system='METRIC'
+    sky_scene.render.engine='CYCLES'
+    sky_scene.cycles.samples=32
+    sky_scene.cycles.use_denoising=True
+    sky_scene.view_settings.exposure=.38
+    sky_scene.view_settings.look=scene.view_settings.look
+    data=bpy.data.cameras.new("Sky Court | apartment view")
+    data.lens=22
+    cam=bpy.data.objects.new(data.name,data)
+    cam.location=(-2.3,16.94,4.99)
+    cam.rotation_euler=(V((.35,9,4.6))-cam.location).to_track_quat('-Z','Y').to_euler()
+    sky_scene.collection.objects.link(cam)
+    sky_scene.camera=cam
+    return cameras
+
+
+def place_player():
+    with bpy.data.libraries.load(str(OUT/'player.blend'),link=False) as (a,b):
+        b.collections=['Earl Vance | playable']
+    scene.collection.children.link(b.collections[0])
+    rig=bpy.data.objects['EarlRig']
+    for m in bpy.data.objects['Earl'].data.materials:
+        bs=m.node_tree.nodes.get('Principled BSDF')
+        m.node_tree.links.new(bs.inputs['Base Color'].links[0].from_socket,bs.inputs['Emission Color'])
+        bs.inputs['Emission Strength'].default_value=.25
+    rig.location=(*nav['starts'][0],.044)
+    rig.rotation_euler.z=pi-radians(55)
+    rig.hide_render=False
+    rig.data.display_type='OCTAHEDRAL'
+    rig['Stature']='1.93 m'
+    rig['Pose notes']='Select in the Outliner, then enter Pose Mode. 13 weighted bones.'
+    for name,r in [('UpperR',-6),('UpperL',7)]:
+        bone=rig.pose.bones[name]
+        bone.rotation_mode='XYZ'
+        bone.rotation_euler.x=radians(r)
+    bpy.context.view_layer.update()
+    return rig
+
+
+def export_park():
+    # The glTF vertex colors carry the tint independently of the repeating detail maps.
+    for key,mat in materials.items():
+        t=mat.node_tree
+        bs=t.nodes.get('Principled BSDF')
+        tex=next((n for n in t.nodes if n.type=='TEX_IMAGE'),None)
+        for socket in ['Normal','Base Color','Emission Color','Alpha']:
+            for ln in list(bs.inputs[socket].links):t.links.remove(ln)
+        bs.inputs['Base Color'].default_value=(1,1,1,1)
+        bs.inputs['Emission Strength'].default_value=0.
+        if tex:
+            uv=t.nodes.new('ShaderNodeUVMap')
+            uv.uv_map='Detail'
+            t.links.new(uv.outputs[0],tex.inputs[0])
+            t.links.new(tex.outputs[0],bs.inputs['Base Color'])
+            if key in leaf_maps:t.links.new(tex.outputs[1],bs.inputs['Alpha'])
+    scene.collection.children.link(suites)
+    bpy.context.view_layer.update()
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in park_meshes:o.select_set(True)
+    bpy.context.view_layer.objects.active=park_meshes[0]
+    bpy.ops.export_scene.gltf(filepath=str(OUT/'park.glb'),export_format='GLB',
+        use_selection=True,use_active_scene=True,export_extras=True,export_apply=False,export_animations=False,export_skins=False,
+        export_morph=False,export_vertex_color='ACTIVE',export_yup=True,export_cameras=False,
+        export_lights=False,export_image_format='AUTO')
+
+
+def deliver():
+    cameras=daylight()
+    player=place_player()
+    for scr in bpy.data.screens:
+        for area in scr.areas:
+            if area.type!='VIEW_3D': continue
+            sp=area.spaces.active
+            sp.region_3d.view_location=(-7,0,3)
+            sp.region_3d.view_distance=32
+            sp.region_3d.view_rotation=cameras['overview'].rotation_euler.to_quaternion()
+            sp.clip_end=420
+            sp.overlay.show_overlays=False
+            if scr.name=='Layout':
+                sp.camera=scene.camera
+                sp.region_3d.view_perspective='CAMERA'
+                sp.region_3d.view_camera_zoom=13
+                sp.shading.type='MATERIAL'
+                sp.shading.use_scene_world=True
+                sp.shading.use_scene_lights=True
+            else:sp.shading.color_type='VERTEX'
+    bpy.context.view_layer.objects.active=player
+    meshes=[o for o in park_meshes if o.type=='MESH']
+    print('Courtyard:',len(park_meshes),'objects',sum(len(o.data.loop_triangles) for o in meshes),'triangles', flush=True)
+    errors=[o.name for o in meshes if o.data.validate(clean_customdata=False)]
+    if errors:raise ValueError(errors)
+    if 'save' in OPTIONS:
+        scene['Location']='Giborei Israel, Kfar Saba | photographic interpretation'
+        scene['Plan scale']=PLAN_SCALE
+        scene['Apartments']='Six arcade lifts connect to the separate Sky Court scene. Its rooms are fictional.'
+        scene['Views']='Select a camera under Daylight & viewpoints. Ctrl+Numpad 0 sets the active one.'
+        scene['Scope']='Exterior study from 11 supplied photos. Hidden surfaces and proportions estimated.'
+        bpy.ops.wm.save_as_mainfile(filepath=str(OUT/'Giborei_Israel.blend'),compress=True)
+    (OUT/'ground.json').write_text(json.dumps(nav,separators=(',',':')))
+    requested=[o for o in OPTIONS if o in views]
+    if requested:
+        prefs=bpy.context.preferences.addons['cycles'].preferences
+        if 'METAL' in {it[0] for it in prefs.get_device_types(bpy.context)}:
+            prefs.compute_device_type='METAL'
+            devices=prefs.get_devices_for_type('METAL')
+            if any(d.type=='METAL' for d in devices):
+                for device in devices:device.use=device.type=='METAL'
+                scene.cycles.device='GPU'
+        w=next((int(a[2:]) for a in OPTIONS if a.startswith('w=')),1152)
+        scene.render.resolution_x=w
+        scene.render.resolution_y=round(w*9/16)
+        scene.cycles.samples=next((int(a[2:]) for a in OPTIONS if a.startswith('s=')),8)
+        for key in requested:
+            scene.camera=cameras[key]
+            bpy.data.objects['Earl'].hide_render=key!='earl'
+            scene.render.resolution_y=round(w*(867/1242 if key=='plan' else 9/16))
+            canopy.hide_render=key=='plan'
+            beds.hide_render=key=='plan'
+            horizon.hide_render=key=='plan'
+            scene.render.filepath=str(OUT/(key+'.png'))
+            bpy.ops.render.render(write_still=True)
+        canopy.hide_render=beds.hide_render=horizon.hide_render=False
+    if 'export' in OPTIONS: export_park()
+
+
+if __name__=='__main__':
+    run()

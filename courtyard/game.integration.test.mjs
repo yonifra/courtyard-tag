@@ -1,0 +1,293 @@
+import {once,EventEmitter} from 'node:events';
+import {randomBytes} from 'node:crypto';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import WebSocket from 'ws';
+import ground from './.build/ground.json' with {type:'json'};
+import {gameServer} from './rooms.mjs';
+import {levelFrom, addPlayer, emptyInput, move, createWorld, elevation, target, tick, STEP, PROTOCOL,
+  doorAt, restart, VERSUS_GOAL, flying, BIRD_FLIGHT} from './world.mjs';
+import {pigeonPose} from './motion.mjs';
+
+const level=levelFrom(ground);
+
+// AC: Earl can walk up the lawn, stairs and ramp without going through the walls.
+// Behavior: Hold forward → cross changes of grade → stop at the building.
+// @category: core-functionality
+// @dependency: exported geometry
+// @complexity: medium
+// ROI: 9
+test('paths, mound, stairs, landing, solid walls and access ramp share the walk model',()=>{
+  const p=addPlayer(createWorld(level),'p','Earl');
+  function walk(x,y,angle,seconds) {
+    x*=1.4;y*=1.4;
+    Object.assign(p,{x,y,z:elevation(level,x,y),vx:0,vy:0,vz:0,grounded:true});
+    for (let i=0;i<seconds*60;i++)move(level,p,{...emptyInput(angle),forward:1},STEP);
+  }
+  walk(9.875,-9.76,Math.PI,3);
+  assert.ok(p.z>.62 && p.y< -13*1.4 && p.y> -14*1.4);
+  assert.equal(doorAt(level,p),4);
+  walk(19.76,-4.59,Math.PI/2,4.3);
+  assert.ok(p.z>1.04 && p.x>26*1.4);
+  walk(28.75,-8.18,0,2.04);
+  assert.ok(p.z>1 && p.y> -5.7*1.4);
+  walk(-1,-.46,-Math.PI/2,6.49);
+  assert.ok(p.z>1.51);
+  walk(5,-10.56,Math.PI,.9);
+  assert.ok(p.y> -11.77*1.4);
+});
+
+// AC: An arcade tag must be drawn first, have line of sight and count once.
+// Behavior: Press pulse → hit an unobstructed drone → update the shared tally once.
+// @category: core-functionality
+// @dependency: shared simulation
+// @complexity: medium
+// ROI: 8
+test('draw, tag, and obstruction are resolved by the simulation',()=>{
+  const w=createWorld(level),p=addPlayer(w,'p','Earl');
+  const input={...emptyInput(),draw:true,tap:true};
+  const inputs=new Map([[p.id,input]]);
+  for(let i=0;i<10;i++)assert.equal(tick(w,inputs).length,0);
+  const hits=[];
+  for(let i=0;i<10;i++)hits.push(...tick(w,inputs));
+  assert.equal(hits.length,1);
+  assert.equal(hits[0].hit,0);
+  assert.equal(p.tags,1);
+  assert.equal(target(w,p).id,null);
+  const wall=levelFrom({...ground,blocks:[[9.8,-5.6,.2,3,0,5,-1]]});
+  w.bots[0].tagged=false;
+  assert.equal(target({...w,level:wall},p).id,null);
+});
+
+// AC: Tagging a pigeon starts a flight without taking a bot objective.
+// Behavior: Draw, pulse, wait → winged takeoff and landing → tag again.
+// @category: core-functionality
+// @dependency: shared simulation, motion
+// @complexity: medium
+// ROI: 9
+test('pigeons take off once, return to their own position and do not end the round',()=>{
+  const w=createWorld(level),p=addPlayer(w,'p','Earl');
+  const input={...emptyInput(1.0024,-.2686),draw:true,tap:true};
+  const inputs=new Map([[p.id,input]]);
+  const events=[];
+  for(let i=0;i<22;i++)events.push(...tick(w,inputs));
+  assert.equal(events[0].kind,'bird');
+  const id=events[0].hit,bird=level.pigeons[id];
+  assert.ok(flying(w,id));
+  assert.equal(p.tags,0);
+  assert.equal(w.bots.some(b=>b.tagged),false);
+  assert.notEqual(target(w,p).id,id);
+  const flight=pigeonPose(bird,w.time+1.23,w.flights[id],level.scale);
+  assert.ok(flight.open>.99&&flight.z>2);
+  for(let i=0;i<Math.ceil(BIRD_FLIGHT/STEP);i++)tick(w,inputs);
+  const landed=pigeonPose(bird,w.time,w.flights[id],level.scale);
+  assert.ok(Math.hypot(landed.x-bird.x,landed.y-bird.y,landed.z-bird.z)<.001);
+  assert.equal(target(w,p).id,id);
+  restart(w);
+  assert.ok(w.flights.every(t=>t===-1));
+});
+
+// AC: Enter a furnished loft using any residential lift and return to the correct building.
+// Behavior: Use a lift on each side → switch collision worlds → return to the approach.
+// @category: core-functionality
+// @dependency: exported geometry
+// @complexity: medium
+// ROI: 9
+test('six exterior lifts reach distinct playable rooms with stairs and return links',()=>{
+  const w=createWorld(level,'explore'),p=addPlayer(w,'p','Earl');
+  const i=emptyInput(),inputs=new Map([[p.id,i]]);
+  assert.equal(level.doors.length,6);
+  const rooms=new Set();
+  for(const [j,[x,y,z]] of level.doors.entries()){
+    Object.assign(p,{x,y,z,travelUntil:0});
+    i.use=true;tick(w,inputs);
+    assert.equal(p.zone,'sky');
+    assert.equal(doorAt(level,p),j);
+    rooms.add(`${p.x}/${p.y}`);
+    assert.ok(p.z>3);
+    i.forward=1;
+    const start=p.y;
+    for(let k=0;k<40;k++)tick(w,inputs);
+    assert.ok(Math.abs(p.y)<Math.abs(start)-1);
+    i.forward=0;i.use=true;tick(w,inputs);
+    assert.equal(p.zone,'park');
+    assert.equal(doorAt(level,p),j);
+  }
+  assert.equal(rooms.size,6);
+  Object.assign(p,{x:18.335,y:1.23,z:0,vy:0,vx:0,zone:'sky'});
+  for(let n=0;n<210;n++)move(level.court,p,{...emptyInput(0),forward:1},STEP);
+  assert.ok(p.z>3.23&&p.y>8);
+});
+
+// AC: Versus is an explicit room mode with light-tagging across the fictional court.
+// Behavior: Pulse across lofts → shield the tagged player → win, restart and isolate co-op.
+// @category: core-functionality
+// @dependency: shared simulation
+// @complexity: medium
+// ROI: 10
+test('Versus respects walls and immunity, scores once per tag and supports rematches',()=>{
+  const w=createWorld(level,'versus');
+  const p=addPlayer(w,'a','A'),other=addPlayer(w,'b','B');
+  const i={...emptyInput(2.85,-.015),draw:true,fire:true};
+  const inputs=new Map([[p.id,i],[other.id,emptyInput(other.yaw,other.pitch)]]);
+  for (let j=0;j<60;j++)tick(w,inputs);
+  assert.equal(p.tags,1);
+  assert.ok(other.shieldUntil>w.time);
+  assert.equal(target(w,p).id,null);
+  for (let j=0;j<80;j++)tick(w,new Map());
+  assert.equal(target({...w,mode:'coop'},p).id,null);
+  assert.equal(target(w,p).id,other.id);
+  const wall=levelFrom({...ground,court:{...ground.court,blocks:[[0,0,20,.3,0,10,0]]}});
+  assert.equal(target({...w,level:wall},p).id,null);
+  other.zone='park';
+  assert.equal(target(w,p).id,null);
+  other.zone='sky';
+  for(let j=0;j<860&&!w.done;j++)tick(w,inputs);
+  assert.equal(w.winner.id,p.id);
+  assert.equal(p.tags,VERSUS_GOAL);
+  restart(w);
+  assert.equal(w.done,false);
+  assert.equal(w.winner,null);
+  assert.equal(other.shieldUntil,0);
+  assert.equal(p.tags,0);
+});
+
+function wait(peer,check) {
+  const match=peer.messages.find(check);
+  if(match)return Promise.resolve(match);
+  return new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>{peer.events.off('message',on);reject(new Error('Timed out waiting for the room.'));},5000);
+    const on=m=>{if(check(m)){clearTimeout(timeout);peer.events.off('message',on);resolve(m);}};
+    peer.events.on('message',on);
+  });
+}
+
+async function roomPeer(host,origin,hello) {
+  const ws=new WebSocket('ws://'+host+'/play',{origin});
+  const peer={messages:[],events:new EventEmitter(),send:m=>ws.send(JSON.stringify(m)),ws};
+  ws.on('message',data=>{const msg=JSON.parse(data); peer.messages.push(msg);peer.events.emit('message',msg);});
+  await once(ws,'open');
+  peer.send({version:PROTOCOL,...hello});
+  peer.hello=await wait(peer,m=>m.type==='welcome'||m.type==='error');
+  return peer;
+}
+
+// AC: Only the configured game website can open Railway rooms.
+// Behavior: Start without HTML → check readiness and browser origins → receive the website for invitations.
+// @category: integration
+// @dependency: rooms, WebSocket
+// @complexity: medium
+// ROI: 10
+test('the room service requires a single HTTPS website and never serves the game',async t=>{
+  const origin='https://game.example.com';
+  for(const publicOrigin of [undefined,'http://game.example.com','https://*.example.com',origin+'/path',origin+'?room=abc'])
+    assert.throws(()=>gameServer({level,publicOrigin}),/PUBLIC_ORIGIN/);
+  const server=gameServer({level,publicOrigin:origin+'/'});
+  t.after(()=>server.stop());
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const host='127.0.0.1:'+server.address().port;
+  assert.equal(await (await fetch(`http://${host}/healthz`)).text(),'ok');
+  assert.equal((await fetch(`http://${host}/`)).status,404);
+  for(const other of [undefined,origin+'.other.example',`https://${host}`])
+    await assert.rejects(roomPeer(host,other,{type:'create'}),/403/);
+  const owner=await roomPeer(host,origin,{type:'create'});
+  assert.equal(owner.hello.origin,origin);
+  const friend=await roomPeer(host,origin,{type:'join',room:owner.hello.room});
+  assert.equal(friend.hello.room,owner.hello.room);
+  await wait(owner,m=>m.players?.length===2);
+});
+
+// AC: A host can restrict creation while guests join by private link, including after a drop.
+// Behavior: Fill a protected room → interrupt the host → recover their original seat and score.
+// @category: integration
+// @dependency: rooms, WebSocket, shared simulation
+// @complexity: high
+// ROI: 10
+test('a private host can resume a full online room without sharing the host code or recovery key',async t=>{
+  const origin='https://game.example.com',hostCode=randomBytes(20).toString('hex');
+  const server=gameServer({level,publicOrigin:origin,hostCode});
+  t.after(()=>server.stop());
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const connect=msg=>roomPeer('127.0.0.1:'+server.address().port,origin,msg);
+  assert.equal((await connect({type:'create'})).hello.code,'HOST_CODE');
+  assert.equal((await connect({type:'create',hostCode:hostCode.slice(1)})).hello.code,'HOST_CODE');
+  const owner=await connect({type:'create',name:'Host',hostCode});
+  const {room,id,resumeKey}=owner.hello;
+  assert.ok(resumeKey);
+  const join={type:'join',room};
+  const guests=await Promise.all(['A','B','C'].map(name=>connect({...join,name})));
+  await wait(owner,m=>m.players?.length===4);
+  owner.send({type:'input',input:{...emptyInput(),draw:true,tap:true}});
+  const before=await wait(owner,m=>m.players?.find(p=>p.id===id)?.tags===1);
+  owner.ws.terminate();
+  await wait(guests[0],m=>m.players?.some(p=>p.id===id&&p.away));
+  assert.equal((await connect(join)).hello.code,'FULL');
+  assert.equal((await connect({...join,resumeKey:room})).hello.code,'EXPIRED');
+  const back=await connect({...join,resumeKey});
+  assert.equal(back.hello.id,id);
+  const after=await wait(back,m=>m.players?.length===4);
+  assert.equal(after.host,id);
+  assert.equal(after.players[0].tags,1);
+  assert.equal(after.players[0].slot,before.players[0].slot);
+  assert.equal(after.players[0].name,'Host');
+  assert.ok(!after.players[0].away);
+  for(const guest of guests) {
+    const messages=JSON.stringify(guest.messages);
+    assert.ok(!messages.includes(hostCode)&&!messages.includes(resumeKey));
+  }
+  back.ws.close(1000);
+  await wait(guests[0],m=>m.host===before.players[1].id&&m.players?.length===3);
+});
+
+// AC: Four browsers share one invite-only game, with other rooms independent.
+// Behavior: Create, join, move and tag → all four receive one result → owner can leave.
+// @category: integration
+// @dependency: rooms, WebSocket, shared simulation
+// @complexity: high
+// ROI: 10
+test('an invitation admits four participants to one simulation and no other room',async t=>{
+  const server=gameServer({level,html:Buffer.from('local')});
+  t.after(()=>server.stop());
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const host='127.0.0.1:'+server.address().port;
+  function connect(room,name) {
+    return roomPeer(host,'http://'+host,{type:room?'join':'create',room,name});
+  }
+  const a=await connect(null,'One');
+  const room=a.hello.room;
+  assert.ok(room);
+  const guests=await Promise.all(['Two','Three','Four'].map(n=>connect(room,n)));
+  const team=[a,...guests];
+  await Promise.all(team.map(c=>wait(c,m=>m.players?.length===4)));
+  const other=await connect(null,'Other');
+  assert.notEqual(other.hello.room,room);
+  assert.equal((await connect(room,'Fifth')).hello.code,'FULL');
+  assert.equal((await connect('a'.repeat(32),'Unknown')).hello.code,'NOT_FOUND');
+  for (const [i,c] of team.entries())c.send({type:'input',input:{...emptyInput(),draw:true,tap:true,forward:i?1:0}});
+  const reports=await Promise.all(team.map(c=>wait(c,m=>m.type==='pulse'&&m.hit===0)));
+  assert.ok(reports.every(m=>m.player===reports[0].player));
+  const all=await Promise.all(team.map(c=>wait(c,m=>m.type==='state'&&m.bots[0].tagged&&m.players.filter(p=>p.speed>.1).length>=3)));
+  for (const state of all) {
+    const total=state.players.reduce((n,p)=>n+p.tags,0);
+    assert.equal(total,state.bots.filter(bot=>bot.tagged).length);
+    assert.equal(state.players.find(p=>p.id===reports[0].player).tags,1);
+  }
+  assert.ok(other.messages.every(m=>m.type!=='pulse'&&(!m.players||m.players.length===1)));
+  a.send({type:'input',input:{...emptyInput(1.0024,-.2686),draw:true,tap:true}});
+  const flights=await Promise.all(team.map(c=>wait(c,m=>m.type==='pulse'&&m.kind==='bird')));
+  const bird=flights[0].hit;
+  assert.ok(flights.every(e=>e.hit===bird&&e.player===a.hello.id));
+  const times=await Promise.all(team.map(c=>wait(c,m=>m.flights?.[bird]>0)));
+  assert.equal(new Set(times.map(s=>s.flights[bird])).size,1);
+  a.ws.close();
+  const after=await wait(guests[0],m=>m.players?.length===3 && m.host!==a.hello.id);
+  assert.ok(after.bots[0].tagged);
+  const returning=await connect(room,'Newcomer');
+  const state=await wait(returning,m=>m.players?.length===4);
+  assert.equal(state.bots[0].tagged,true);
+  assert.equal(state.flights[bird],times[0].flights[bird]);
+  assert.equal(new Set(state.players.map(p=>p.slot)).size,4);
+});

@@ -1,0 +1,65 @@
+Giborei Israel / source
+
+To play or self-host, see HOSTING.txt. For Vercel + Railway, see
+online/START-HERE.txt. The finished .blend, .html and two ZIPs in the
+parent folder do not require the build tools or source photographs.
+
+Web game (from the repository root, Node.js 22+ and zip)
+  cd courtyard
+  npm ci
+  npm run build
+  npm test
+  npm run test:browser
+
+The repository includes the four web inputs: .build/park.glb,
+.build/earl.glb, .build/ground.json and .build/maps/april.jpg. Only the
+optional art rebuild needs the original photos and Earl_Vance.blend,
+which are kept out of Git. The browser tests use Chrome, unzip and OpenSSL on
+loopback, including four browsers, separate HTTPS and WSS origins and an
+interrupted connection. They leave local traces with temporary invitations
+in .build/checks. Do not distribute that folder.
+
+The web build also assembles Giborei_Israel_Online.zip from an explicit
+list of files. The extracted railway/ folder is a standalone Railpack
+service; npm start runs the bundled server without HTML. The vercel/ folder
+uses RAILWAY_ORIGIN at build time to generate just public/index.html.
+Set PUBLIC_ORIGIN and the optional ROOM_HOST_CODE only on Railway.
+Never deploy the source tree, .build, or the entire ZIP to either service.
+
+Asset rebuild (from this directory, Blender 5.3, Python with Pillow, NumPy,
+SciPy, Shapely and scikit-image). Regenerate only when the art changes.
+
+  mkdir -p .build/photos
+  sips -s format jpeg -s formatOptions 98 "/path/to/Photos-1-001/"*.heic --out .build/photos
+  python3 textures.py .build/photos
+  blender -b --factory-startup --disable-autoexec ../Earl_Vance.blend --python-exit-code 1 --python earl_game.py
+  blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python park.py -- save export plan earl w=1863 s=22
+  node bake.mjs
+  blender -b --factory-startup --disable-autoexec .build/Giborei_Israel.blend --python-exit-code 1 --python bake.py
+
+On macOS substitute /Applications/Blender.app/Contents/MacOS/Blender for
+blender. Only the supplied filenames and orientations are supported. The
+JPEGs are working copies. Keep your originals. The scripts read the full
+character without saving over it, create a smaller weighted copy, then
+build the .blend and browser assets inside .build. Review the generated
+.blend before replacing a project file you have edited. Run npm run build
+again after exporting assets. The build is not a live link to Blender.
+
+Layout: park.py maps the sketch to a local coordinate system, not GPS.
+The lawn, paving and structure outlines are based on the sketch. Dimensions,
+grades, obscured facades, the kindergarten exterior and background are
+estimates. PLAN_SCALE expands the park's XY footprint by 1.4. The player,
+pigeons, furniture and vertical dimensions stay at their original scale.
+Six lifts link residential exteriors to the separate fictional Sky Court
+scene, which has two galleries, six furnished apartments and outdoor steps.
+Camera 10 is the overhead view. Toggle collections 07, 08 and 09 off for a
+clear view of the plan. Camera 11 follows Earl's editable timeline.
+Hide the Earl and Pulse collections for environment-only views.
+
+Simulation: world.mjs runs locally for solo and on the server for private
+Co-op and Versus. motion.mjs solves the rig and pigeon poses in the browser.
+The two bake steps sample this motion into a 229-frame Blender performance.
+Run them once after each park rebuild on the newly generated .blend.
+rooms.mjs receives control inputs over /play and computes movement and tags.
+The client never selects an authoritative score or player position. No
+remote art, tracking, account system or persistent user data is required.

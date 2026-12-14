@@ -1,0 +1,6 @@
+{
+  "name": "courtyard-tag-rooms",
+  "private": true,
+  "engines": {"node": "22.x"},
+  "scripts": {"start": "node server.cjs --rooms-only"}
+}

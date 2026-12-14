@@ -1,0 +1,372 @@
+// Coordinates are shared with Blender: x/y on the ground, z above it. Angles in radians.
+export const PROTOCOL = 2;
+export const CAPACITY = 4;
+export const REJOIN_GRACE_MS = 20000;
+export const STEP = 1 / 60;
+export const COLORS = ['#60ebdc', '#ffb056', '#fc7793', '#90baff'];
+export const VERSUS_GOAL = 7;
+export const WALK_SPEED = 2.19;
+export const RUN_SPEED = 5.84;
+export const DRAW_TIME = .31;
+export const BIRD_FLIGHT = 4.8;
+export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+export function ease(t) {
+  t=clamp(t,0,1);
+  return t*t*(3-2*t);
+}
+const {cos, sin, abs, hypot, min, max, sqrt, atan2} = Math;
+const radius = .315;
+const slots = [
+  [10.54, -2.57, 1.25, .89], [14.73, 1.72, 1.41, .95], [-5.15, 1.85, 1.26, 1.64],
+  [-12.1, -3.75, 1.71, 1.38], [-19.7, 2.4, 1.41, 2.41], [-24.2, -4.5, 1.17, 1.19],
+  [-16, 9.5, 1.5, 1.23], [-6.96, -10.27, 1.26, 1.88],
+  [17.55, 9.81, 1.57, .93], [8.1, 5.16, 1.27, .68],
+];
+export const TARGET_COUNT = slots.length;
+
+function orient([x,y,w,d,a,top,bottom]) {
+  return {x,y,w,d,c:cos(a),s:sin(a),top,bottom,span:hypot(w,d)};
+}
+
+function polygon(points) {
+  return points.map(([x,y],i) => {
+    const [xx,yy] = points[(i+1)%points.length], l=hypot(xx-x,yy-y);
+    return {x,y,nx:(y-yy)/l,ny:(xx-x)/l};
+  });
+}
+function edgeDistance(sides,x,y) {
+  let edge=Infinity;
+  for(const p of sides) {
+    edge=min(edge,(x-p.x)*p.nx+(y-p.y)*p.ny);
+    if(edge<0)break;
+  }
+  return edge;
+}
+
+export function levelFrom(data) {
+  const surfaces = data.surfaces.map(([x,y,h,w,d,a,slope]) => ({x,y,h,w,d,c:cos(a),s:sin(a),slope}));
+  const {bounds,scale,doors,starts}=data;
+  const level={blocks:data.blocks.map(orient),bounds,scale,doors,starts,surfaces};
+  if (data.court) {
+    level.sides=polygon(data.lawn);
+    level.plaza=polygon(data.plaza);
+    level.mound=data.mound;
+    level.pigeons=data.pigeons.map(([x,y,z,angle],id)=>({id,x,y,z,yaw:Math.PI-angle}));
+    level.court=levelFrom(data.court);
+  }
+  return level;
+}
+
+export const areaFor=(level,p)=>p.zone==='sky'?level.court:level;
+
+export function elevation(level,x,y) {
+  const edge=level.sides?edgeDistance(level.sides,x,y):-1;
+  if (edge>=0) {
+    const [cx,cy,rx,ry,height,run]=level.mound;
+    const t=min(1,edge/run);
+    const hill=Math.exp(-(((x-cx)/rx)**2+((y-cy)/ry)**2));
+    return .127+(height*hill+.086+.036*cos((.55*x+.29*y)/level.scale))*t*(1.81-.81*t);
+  }
+  if (level.plaza && edgeDistance(level.plaza,x,y)>=0)return .042;
+  let height=0;
+  for (const p of level.surfaces) {
+    const dx=x-p.x,dy=y-p.y;
+    if (abs(dx*p.c+dy*p.s)>p.w+.001) continue;
+    const v=dy*p.c-dx*p.s;
+    if (abs(v)<=p.d+.001) height=max(height,p.h+v*p.slope);
+  }
+  return height;
+}
+
+function obstructed(level,x,y,z,r,up) {
+  for (const o of level.blocks) {
+    if (z>o.top || z+up<o.bottom) continue;
+    const dx=x-o.x,dy=y-o.y;
+    if (abs(dx)>o.span+r || abs(dy)>o.span+r) continue;
+    if (!o.d) {
+      if (dx*dx+dy*dy < (o.w+r)**2) return true;
+    } else {
+      const a=max(0,abs(dx*o.c+dy*o.s)-o.w);
+      const b=max(0,abs(dy*o.c-dx*o.s)-o.d);
+      if (a*a+b*b<r*r) return true;
+    }
+  }
+  return false;
+}
+
+export function emptyInput(yaw=.98,pitch=-.057) {
+  return {forward:0,right:0,yaw,pitch,run:false,jump:false,draw:false,focus:false,fire:false,tap:false,use:false};
+}
+
+export function validInput(data) {
+  return !!data && typeof data==='object' && !Array.isArray(data)
+    && ['forward','right','yaw','pitch'].every(k=>Number.isFinite(data[k]))
+    && abs(data.forward)<=1 && abs(data.right)<=1 && abs(data.yaw)<1e5 && abs(data.pitch)<=1.31
+    && ['run','jump','draw','focus','fire','tap','use'].every(k=>typeof data[k]==='boolean');
+}
+
+function position(zone,x,y,z,yaw,pitch) {
+  return {zone,x,y,z,viewZ:z,vx:0,vy:0,vz:0,grounded:true,yaw,pitch,heading:yaw,turn:0,
+    stride:0,speed:0,draw:0,focus:0,cooldown:0,land:0,air:0};
+}
+
+function player(world,id,name,slot) {
+  const versus=world.mode==='versus';
+  const area=versus?world.level.court:world.level;
+  const [x,y,angle]=area.starts[slot];
+  const {yaw,pitch}=emptyInput(angle,versus?-.022:undefined);
+  return {id,name,slot,...position(versus?'sky':'park',x,y,elevation(area,x,y),yaw,pitch),
+    tags:0,shieldUntil:0,travelUntil:0};
+}
+
+export function doorAt(level,p) {
+  if (!p.grounded)return -1;
+  return areaFor(level,p).doors.findIndex(([x,y,z])=>abs(z-p.z)<.28&&hypot(x-p.x,y-p.y)<1.65);
+}
+
+function changeArea(world,p,input) {
+  const index=doorAt(world.level,p);
+  if (index<0||world.time<p.travelUntil)return;
+  const entering=p.zone==='park';
+  const level=entering?world.level.court:world.level;
+  const [x,y,z,yaw]=level.doors[index];
+  Object.assign(p,position(entering?'sky':'park',x,y,z,yaw,-.105));
+  p.travelUntil=world.time+.52;
+  p.shieldUntil=world.time+1.12;
+  Object.assign(input,emptyInput(yaw,p.pitch));
+}
+
+function walkAxis(level,p,axis,amount) {
+  if (abs(amount)<1e-7) return;
+  const [left,near,right,far]=level.bounds;
+  const x=clamp(p.x+(axis==='x'?amount:0),left+radius,right-radius);
+  const y=clamp(p.y+(axis==='y'?amount:0),near+radius,far-radius);
+  const h=elevation(level,x,y);
+  if (h>p.z+.219 || obstructed(level,x,y,max(h,p.z)+.061,radius,1.76)) return;
+  p.x=x; p.y=y;
+}
+
+// One full left/right cycle, measured in metres rather than frames.
+export function gait(speed,side) {
+  const run=ease((speed-WALK_SPEED)/(RUN_SPEED-WALK_SPEED));
+  const length=(1.52+1.16*run)*(1-.26*side*side);
+  return {run,length,stance:(.708-.057*run)/Math.max(1.36,length)};
+}
+
+export function move(level,p,input,dt) {
+  p.yaw=input.yaw; p.pitch=input.pitch;
+  p.draw=clamp(p.draw+(input.draw?1:-1)*dt/DRAW_TIME,0,1);
+  p.focus=clamp(p.focus+(input.focus&&input.draw?1:-1)*dt*6,0,1);
+  p.cooldown=max(0,p.cooldown-dt);
+  const speed=input.focus?1.85:input.run?RUN_SPEED:WALK_SPEED;
+  const magnitude=hypot(input.right,input.forward);
+  const scale=speed/max(1,magnitude);
+  const desiredX=(sin(p.yaw)*input.forward+cos(p.yaw)*input.right)*scale;
+  const desiredY=(cos(p.yaw)*input.forward-sin(p.yaw)*input.right)*scale;
+  const response=1-Math.exp(-dt*(!p.grounded?6:magnitude?16:23));
+  p.vx+=(desiredX-p.vx)*response;
+  p.vy+=(desiredY-p.vy)*response;
+  const x0=p.x,y0=p.y;
+  walkAxis(level,p,'x',p.vx*dt);
+  walkAxis(level,p,'y',p.vy*dt);
+  const dx=p.x-x0,dy=p.y-y0;
+  p.vx=dx/dt;p.vy=dy/dt;
+  const distance=hypot(dx,dy);
+  const desired=input.draw?p.yaw:magnitude>.05?atan2(desiredX,desiredY):p.heading;
+  const delta=Math.atan2(sin(desired-p.heading),cos(desired-p.heading));
+  const swivel=clamp(delta*(1-Math.exp(-dt*(input.draw?22:15))),-dt*12,dt*12);
+  p.heading+=swivel;
+  p.turn+=(clamp(swivel/dt,-5,5)-p.turn)*(1-Math.exp(-dt*12));
+  p.speed+=(distance/dt-p.speed)*(1-Math.exp(-dt*24));
+  const side=distance>1e-6?(dy*sin(p.heading)-dx*cos(p.heading))/distance:0;
+  if(p.grounded)p.stride+=distance/gait(p.speed,side).length;
+  const h=elevation(level,p.x,p.y);
+  p.land=max(0,p.land-dt);
+  if (input.jump && p.grounded) {p.vz=5.45;p.grounded=false;}
+  if (p.grounded && h>=p.z-.228) {
+    p.z=h;
+  } else {
+    p.vz-=15.6*dt;
+    const clearance=p.z+1.951;
+    let z=p.z+p.vz*dt;
+    if (p.vz>0) {
+      for (const b of level.blocks) {
+        if (b.bottom<clearance-.01 || b.bottom>z+1.951)continue;
+        const x=p.x-b.x,y=p.y-b.y;
+        if (abs(x*b.c+y*b.s)<b.w+radius && abs(y*b.c-x*b.s)<b.d+radius) {
+          z=b.bottom-1.951;p.vz=0;
+        }
+      }
+    }
+    p.z=z;
+    p.grounded=p.z<=h;
+    if (p.grounded) {p.land=.25;p.vz=0;p.z=h;}
+  }
+  p.air=clamp(p.air+(p.grounded?-1:1)*dt*8,0,1);
+  p.viewZ+=(p.z-p.viewZ)*(1-Math.exp(-dt*(p.grounded?16:25)));
+}
+
+// Distance to the first piece of solid scenery along a view or light ray.
+export function trace(level,o,d,length,margin=.035) {
+  let limit=length;
+  for (const b of level.blocks) {
+    const x=o[0]-b.x,y=o[1]-b.y;
+    if (abs(x)>b.span+margin+limit || abs(y)>b.span+margin+limit) continue;
+    let enter=0,exit=limit;
+    if (!b.d) {
+      const a=d[0]*d[0]+d[1]*d[1], k=x*d[0]+y*d[1], c=x*x+y*y-(b.w+margin)**2;
+      const disc=k*k-a*c;
+      if (disc<0 || (a<1e-9 && c>0)) continue;
+      if (a>1e-9) {
+        enter=max(enter,(-k-sqrt(disc))/a);
+        exit=min(exit,(-k+sqrt(disc))/a);
+      }
+    } else {
+      const ax=x*b.c+y*b.s,ay=y*b.c-x*b.s;
+      const vx=d[0]*b.c+d[1]*b.s,vy=d[1]*b.c-d[0]*b.s;
+      const w=b.w+margin,h=b.d+margin;
+      if (abs(vx)<1e-8) { if (abs(ax)>w)continue; }
+      else {
+        const lo=(-w-ax)/vx,hi=(w-ax)/vx;
+        enter=max(enter,min(lo,hi));exit=min(exit,max(lo,hi));
+      }
+      if (abs(vy)<1e-8) { if(abs(ay)>h)continue; }
+      else {
+        const lo=(-h-ay)/vy,hi=(h-ay)/vy;
+        enter=max(enter,min(lo,hi));exit=min(exit,max(lo,hi));
+      }
+    }
+    if (abs(d[2])<1e-8) {
+      if(o[2]>b.top+margin||o[2]<b.bottom-margin)continue;
+    } else {
+      const low=(b.bottom-margin-o[2])/d[2],high=(b.top+margin-o[2])/d[2];
+      enter=max(enter,min(low,high));exit=min(exit,max(low,high));
+    }
+    if (exit>=enter)limit=enter;
+  }
+  for (let t=.13;t<limit;t+=.18) {
+    if (o[2]+t*d[2] < elevation(level,o[0]+t*d[0],o[1]+t*d[1])+margin) return t;
+  }
+  return limit;
+}
+
+export function viewpoint(level,p) {
+  const s=sin(p.yaw),c=cos(p.yaw),vert=sin(p.pitch);
+  const dir=[s*cos(p.pitch),c*cos(p.pitch),vert];
+  const lift=ease(p.draw),zoom=ease(p.focus)*lift;
+  const side=.41+.32*lift+.046*zoom;
+  const range=(p.zone==='sky'?3.53-.66*lift:4.58-1.38*lift)-1.43*zoom;
+  const focus=[p.x,p.y,p.viewZ+1.86-.12*lift];
+  const arm=[-dir[0]*range+c*side,-dir[1]*range-s*side,-dir[2]*range];
+  const len=hypot(...arm);
+  const dist=max(.12,trace(level,focus,arm.map(v=>v/len),len,.136)-.032);
+  const eye=focus.map((v,i)=>v+arm[i]*(dist/len));
+  return {eye,dir,dist};
+}
+
+function animateDrones(world) {
+  for (const bot of world.bots) {
+    if (bot.tagged)continue;
+    const i=bot.id,[x,y,h,a]=slots[i];
+    const t=world.time*(.57+i*.018)+i*1.032;
+    bot.x=world.level.scale*x+a*sin(t);
+    bot.y=world.level.scale*y+a*.44*sin(2*t);
+    bot.z=elevation(world.level,bot.x,bot.y)+h+.136*sin(t*3.46);
+  }
+}
+
+export const flying=(world,id)=>world.flights[id]>=0 && world.time-world.flights[id]<BIRD_FLIGHT;
+
+export function target(world,p) {
+  const level=areaFor(world.level,p);
+  const {eye,dir}=viewpoint(level,p);
+  let distance=trace(level,eye,dir,45);
+  let picked;
+  function consider(kind,id,x,y,z,radius) {
+    const dx=x-eye[0],dy=y-eye[1],dz=z-eye[2];
+    const along=dx*dir[0]+dy*dir[1]+dz*dir[2];
+    if (along<.1 || along>=distance || (x-p.x)*dir[0]+(y-p.y)*dir[1]<0)return;
+    const error=dx*dx+dy*dy+dz*dz-along*along;
+    if (error>(radius+min(.172,.011*along))**2)return;
+    const c=[p.x,p.y,p.z+1.49],diff=[x-c[0],y-c[1],z-c[2]];
+    const len=hypot(...diff);
+    if (len>.01 && trace(level,c,diff.map(v=>v/len),len)<len-.02)return;
+    distance=along;
+    picked={kind,id,end:[x,y,z]};
+  }
+  if (p.zone==='park') {
+    for(const b of world.bots)if(!b.tagged)consider('bot',b.id,b.x,b.y,b.z,.43);
+    for(const b of level.pigeons)if(!flying(world,b.id))consider('bird',b.id,b.x,b.y,b.z+.158,.196);
+  } else if(world.mode==='versus') {
+    for (const q of world.players) {
+      if(q===p || q.away || q.zone!=='sky'||world.time<q.shieldUntil)continue;
+      for(const h of [.46,1.02,1.49])consider('player',q.id,q.x,q.y,q.z+h,.32);
+    }
+  }
+  return picked??{kind:'miss',id:null,end:eye.map((v,i)=>v+dir[i]*distance)};
+}
+
+export function createWorld(level,mode='coop') {
+  return {level,mode,players:[],bots:[],flights:[],time:0,round:0,done:false,winner:null};
+}
+
+export function addPlayer(world,id,name) {
+  const slot=world.level.starts.findIndex((_,i)=>!world.players.some(p=>p.slot===i));
+  if (slot<0)throw new Error('The room is full.');
+  const p=player(world,id,name,slot);
+  world.players.push(p);
+  if (!world.round) restart(world);
+  return p;
+}
+
+export function restart(world) {
+  world.bots=world.mode==='coop'?slots.map((_,id)=>({id,tagged:false})):[];
+  world.flights=world.level.pigeons.map(()=>-1);
+  world.time=0; world.done=false; world.winner=null;world.round++;
+  for (const p of world.players) Object.assign(p,player(world,p.id,p.name,p.slot));
+  animateDrones(world);
+}
+
+export function tick(world,inputs,dt=STEP) {
+  const events=[];
+  if (world.done)return events;
+  world.time+=dt;
+  animateDrones(world);
+  for (const p of world.players) {
+    const input=inputs.get(p.id);
+    if (!input)continue;
+    if(input.use)changeArea(world,p,input);
+    move(areaFor(world.level,p),p,input,dt);
+    input.jump=input.use=false;
+  }
+  for (const p of world.players) {
+    const input=inputs.get(p.id);
+    if (!input||world.mode==='explore')continue;
+    if (!input.draw) input.tap=false;
+    if (p.draw<1 || p.cooldown>0 || !(input.tap||input.fire))continue;
+    input.tap=false;
+    p.cooldown=.285;
+    const hit=target(world,p);
+    events.push({type:'pulse',round:world.round,player:p.id,zone:p.zone,kind:hit.kind,
+      hit:hit.id,end:hit.end,time:world.time});
+    if (hit.kind==='bird') {
+      world.flights[hit.id]=world.time;
+    } else if (hit.kind==='player') {
+      const other=world.players.find(q=>q.id===hit.id);
+      other.shieldUntil=world.time+1.75;
+      if(++p.tags===VERSUS_GOAL) {
+        world.done=true;world.winner={id:p.id,name:p.name,slot:p.slot};
+      }
+    } else if (hit.kind==='bot') {
+      world.bots[hit.id].tagged=true;
+      p.tags++;
+      world.done=world.bots.every(b=>b.tagged);
+    }
+    if(world.done)break;
+  }
+  return events;
+}
+
+export function snapshot({players,bots,flights,time,done,round,mode,winner}) {
+  return {type:'state',players,bots,flights,time,done,round,mode,winner,host:players[0]?.id};
+}

@@ -1,0 +1,348 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {execFileSync,spawn} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
+import {once} from 'node:events';
+import {mkdir, mkdtemp, readFile, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {connect,createServer} from 'node:net';
+import {createServer as httpsServer} from 'node:https';
+import {createServer as tlsServer} from 'node:tls';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {chromium} from 'playwright-core';
+
+const folder=fileURLToPath(new URL('./.build/checks/',import.meta.url));
+const game=fileURLToPath(new URL('../Giborei_Israel.html',import.meta.url));
+const zip=fileURLToPath(new URL('../Giborei_Israel_Host.zip',import.meta.url));
+const onlineZip=fileURLToPath(new URL('../Giborei_Israel_Online.zip',import.meta.url));
+const launch=()=>chromium.launch({channel:'chrome',headless:true,
+  args:['--enable-unsafe-swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding']});
+await mkdir(folder,{recursive:true});
+
+class Park {
+  constructor(page,label) {
+    this.page=page;
+    this.label=label;
+    this.errors=[];
+    this.requests=[];
+    this.frames=[];
+    this.sockets=[];
+    this.welcomes=0;
+    page.on('pageerror',err=>{this.errors.push(err.message); console.error(label,err.message.slice(0,360));});
+    page.on('console',msg=>{if(msg.type()==='error'){ console.error(label,msg.text().slice(0,380));this.errors.push(msg.text().slice(0,180)); }});
+    page.on('request',req=>{if(/^https?:/.test(req.url()))this.requests.push(new URL(req.url()).origin);});
+    page.on('websocket',ws=>{
+      this.sockets.push(ws.url());
+      ws.on('framereceived',({payload})=>{
+        const msg=JSON.parse(payload);
+        if(msg.type==='welcome'){this.id=msg.id;this.welcomes++;this.state=null;}
+        if(msg.type==='state')this.state=msg;
+        if(msg.type==='pulse')this.frames.push(msg);
+      });
+    });
+    page.setDefaultTimeout(45000);
+  }
+  button(name) {return this.page.getByRole('button',{name,exact:true});}
+  async open(url) {
+    await this.page.goto(url,{waitUntil:'load',timeout:60000});
+    await this.page.getByText('Preparing the courtyard',{exact:true}).waitFor({state:'hidden'});
+    await this.page.getByRole('status').filter({hasText:/Preparing|Planting|Setting the light|could not start/}).waitFor({state:'hidden'});
+    assert.deepEqual(this.errors,[]);
+  }
+  async snap(name) {
+    await this.page.screenshot({path:join(folder,name+'.jpg'),quality:88,timeout:35000});
+  }
+  async join(name) {
+    await this.page.getByLabel('Display name').fill(name);
+    await this.page.getByRole('dialog').getByRole('button',{name:/room$/}).click();
+  }
+  async leave() {
+    await this.page.keyboard.press('p');
+    await this.button('Leave room').click();
+    await this.button('Create room').waitFor();
+  }
+  async turn(dx,dy) {
+    await this.page.getByLabel('Third-person view of the neighborhood park').dispatchEvent('pointermove',
+      {pointerType:'mouse',movementX:dx,movementY:dy,buttons:4,bubbles:true});
+  }
+  async reached(predicate) {
+    const deadline=Date.now()+15000;
+    while(!predicate()) {
+      if(Date.now()>deadline)throw new Error(`${this.label} did not receive the expected room state`);
+      await this.page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>resolve(true))));
+    }
+  }
+  async team() {
+    await this.page.getByText('4 / 4',{exact:true}).waitFor();
+    assert.equal(await this.page.getByRole('listitem').count(),4);
+    assert.equal(this.state.players.length,4);
+  }
+  async resize(w,h) {
+    await this.page.setViewportSize({width:w,height:h});
+    await this.page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))));
+    const boxes=await this.page.getByRole('button').evaluateAll(nodes=>nodes.map(el=>{
+      const b=el.getBoundingClientRect();
+      return [el.textContent,b.left>=-1&&b.right<=innerWidth+1&&b.top>=-1&&b.bottom<=innerHeight+1];
+    }));
+    assert.ok(boxes.every(([,fits])=>fits),JSON.stringify(boxes));
+  }
+}
+
+async function participant(t,tag,{offline=false,localTLS=false}={}) {
+  const browser=await launch();
+  t.after(()=>browser.close());
+  const context=await browser.newContext({viewport:offline?{width:1366,height:768}:{width:900,height:555},
+    offline,ignoreHTTPSErrors:localTLS});
+  await context.tracing.start({screenshots:true,snapshots:false,sources:false});
+  const p=new Park(await context.newPage(),tag);
+  p.trace=()=>context.tracing.stop({path:join(folder,tag+'.zip')});
+  return p;
+}
+
+async function extract(t,archive) {
+  const dir=await mkdtemp(join(tmpdir(),'gi11-host-check-'));
+  t.after(()=>rm(dir,{recursive:true,force:false}));
+  execFileSync('unzip',['-q',archive,'-d',dir]);
+  return dir;
+}
+
+async function startService(t,dir,publicOrigin='',hostCode) {
+  const probe=createServer().listen(0,'127.0.0.1');
+  await once(probe,'listening');
+  const port=String(probe.address().port);
+  await new Promise(resolve=>probe.close(resolve));
+  const proc=spawn(publicOrigin?'npm':process.execPath,publicOrigin?['--silent','start']:['server.cjs'],{cwd:dir,
+    env:{...process.env,HOST:'127.0.0.1',PORT:port,PUBLIC_ORIGIN:publicOrigin,ROOM_HOST_CODE:hostCode},
+    stdio:['ignore','pipe','inherit']});
+  t.after(()=>{if(proc.exitCode===null)proc.kill('SIGTERM');});
+  const url=`http://127.0.0.1:${port}`;
+  const result=await Promise.race([once(proc.stdout,'data'),once(proc,'exit')]);
+  assert.ok(result[0]?.toString().includes(`127.0.0.1:${port}`),'Room server did not start.');
+  assert.equal((await fetch(url+'/healthz')).status,200);
+  return url;
+}
+
+async function startPackage(t) {
+  const dir=await extract(t,zip);
+  const [packed,standalone]=await Promise.all([readFile(join(dir,'Giborei_Israel.html')),readFile(game)]);
+  assert.ok(packed.equals(standalone),'The same game must work in both modes.');
+  return startService(t,dir);
+}
+
+async function startOnline(t) {
+  const dir=await extract(t,onlineZip);
+  const web=join(dir,'vercel'),hostCode=randomBytes(18).toString('hex');
+  execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost',
+    '-keyout','key.pem','-out','cert.pem'],{cwd:dir,stdio:'pipe'});
+  const tls={key:await readFile(join(dir,'key.pem')),cert:await readFile(join(dir,'cert.pem'))};
+  async function listen(server) {
+    server.listen(0,'127.0.0.1');
+    await once(server,'listening');
+    t.after(()=>{server.close();server.closeAllConnections?.();});
+    return 'https://127.0.0.1:'+server.address().port;
+  }
+  let page;
+  const url=await listen(httpsServer(tls,(_req,res)=>{
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
+    res.end(page);
+  }));
+  const backend=await startService(t,join(dir,'railway'),url,hostCode);
+  assert.equal((await fetch(backend+'/')).status,404);
+  // Terminate TLS on a separate origin just as Railway does for the Node process.
+  const connections=new Set();
+  const origin=await listen(tlsServer(tls,client=>{
+    const upstream=connect(Number(new URL(backend).port),'127.0.0.1');
+    connections.add(client);
+    client.on('close',()=>{connections.delete(client);upstream.destroy();});
+    upstream.on('close',()=>client.destroy());
+    client.pipe(upstream).pipe(client);
+  }));
+  const drop=()=>{for(const client of connections)client.destroy();};
+  t.after(drop);
+  execFileSync(process.execPath,['web.mjs'],{cwd:web,env:{RAILWAY_ORIGIN:origin}});
+  page=await readFile(join(web,'public','index.html'));
+  return {url,hostCode,drop,endpoint:origin.replace('https:','wss:')+'/play'};
+}
+
+// AC: Keep single-player available in a standalone offline browser game.
+// Behavior: Load disconnected → play, draw and tag a bot → return for a quiet walk.
+// @category: e2e
+// @dependency: full-system
+// @complexity: high
+// ROI: 10
+test('standalone file works without a network and exposes solo and free walk', {timeout:180000},async t=>{
+  const p=await participant(t,'solo',{offline:true});
+  try {
+    await p.open(pathToFileURL(game).href);
+    await p.button('Play solo').waitFor();
+    assert.equal(await p.button('Create room').count(),0);
+    await p.button('Multiplayer').click();
+    await p.page.getByRole('heading',{name:'Play with friends'}).waitFor();
+    await p.button('Back').click();
+    await p.snap('home');
+    for(const [w,h] of [[320,656],[768,1024],[1024,768],[1440,900]]) {
+      await p.resize(w,h);
+      if(w===320)await p.snap('mobile');
+    }
+    await p.button('Play solo').click();
+    await p.page.getByText('0 / 10',{exact:true}).waitFor();
+    await p.snap('solo');
+    await p.page.keyboard.press('e');
+    await p.page.getByText('Stow',{exact:true}).waitFor();
+    await p.page.keyboard.down('f');
+    await p.page.getByText(/^[1-9] \/ 10$/).waitFor();
+    await p.page.keyboard.up('f');
+    await p.snap('tag');
+    await p.turn(8,79);
+    await p.page.keyboard.press('f');
+    await p.page.getByText('Pigeons 1 / 16',{exact:true}).waitFor();
+    await p.snap('bird');
+    await p.page.keyboard.press('p');
+    await p.button('Main menu').click();
+    await p.button('Explore the park').click();
+    await p.page.getByText('Free walk',{exact:true}).waitFor();
+    await p.page.getByText('Pigeons 1 / 16').waitFor({state:'hidden'});
+    await p.page.keyboard.down('w');
+    await p.page.keyboard.press('Space');
+    await p.snap('walk');
+    await p.page.keyboard.up('w');
+    assert.deepEqual(p.requests,[]);
+    assert.deepEqual(p.errors,[]);
+  } finally {await p.trace();}
+});
+
+// AC: Four friends join by a private invitation and play together in real time.
+// Behavior: Host and three guests open the unzipped server → move and pulse → all see the same tags.
+// @category: e2e
+// @dependency: full-system
+// @complexity: high
+// ROI: 10
+test('the unzipped private host synchronizes four separate Chrome players', {timeout:240000},async t=>{
+  const url=await startPackage(t);
+  const all=await Promise.all(['host','p2','p3','p4'].map(name=>participant(t,name)));
+  const [host,...guests]=all;
+  try {
+    await host.open(url);
+    await host.button('Create room').click();
+    await host.join('Ari');
+    await host.button('Enter park').waitFor();
+    const link=await host.page.getByLabel('Private invitation').inputValue();
+    assert.ok(link.startsWith(url+'/#room=')&&link.length===url.length+39);
+    await host.snap('invite');
+    await host.button('Enter park').click();
+    await host.page.keyboard.press('i');
+    await host.page.getByRole('heading',{name:'Invite friends'}).waitFor();
+    assert.equal(await host.page.getByLabel('Private invitation').inputValue(),link);
+    await host.button('Enter park').click();
+    await Promise.all(guests.map(async (p,i)=>{
+      await p.open(link);
+      await p.join(['Noa','Lee','Gali'][i]);
+    }));
+    await Promise.all(all.map(p=>p.team()));
+    await host.snap('four');
+    const start=host.state.players.find(p=>p.id===guests[0].id);
+    await Promise.all(all.map(p=>p.page.keyboard.down('f')));
+    await guests[0].page.keyboard.down('w');
+    await Promise.all(all.map(p=>p.page.getByText(/^[1-9] \/ 10$/).waitFor()));
+    await Promise.all(all.map(p=>p.reached(()=>new Set(p.frames.map(e=>e.player)).size===4)));
+    await guests[0].page.keyboard.up('w');
+    await Promise.all(all.map(p=>p.page.keyboard.up('f')));
+    await Promise.all(all.map(p=>p.snap(p.label+'-in-game')));
+    for(const p of all) {
+      assert.ok(p.frames.some(event=>event.hit!==null));
+      assert.equal(new Set(p.frames.map(event=>event.player)).size,4);
+      assert.deepEqual(p.state.bots.map(b=>b.tagged),host.state.bots.map(b=>b.tagged));
+      const end=p.state.players.find(a=>a.id===guests[0].id);
+      assert.ok(Math.hypot(end.x-start.x,end.y-start.y)>.1);
+      assert.deepEqual(p.errors,[]);
+      assert.ok(p.requests.every(origin=>origin===url));
+    }
+    await host.turn(8,79);
+    await host.page.keyboard.press('f');
+    await Promise.all(all.map(p=>p.reached(()=>p.frames.some(e=>e.kind==='bird'&&e.player===host.id))));
+    await Promise.all(all.map(p=>p.page.getByText('Pigeons 1 / 16',{exact:true}).waitFor()));
+    console.log('Four browser processes received each player’s pulses and the same pigeon tag.');
+    await Promise.all(all.map(p=>p.leave()));
+    await host.button('Create room').click();
+    await host.page.getByRole('radio',{name:/Versus/}).check();
+    await host.join('Ari');
+    await host.button('Enter park').waitFor();
+    const invite=await host.page.getByLabel('Private invitation').inputValue();
+    assert.ok(invite.endsWith('&mode=versus'));
+    await host.button('Enter park').click();
+    await Promise.all(guests.map(async(p,i)=>{
+      await p.open(invite);
+      await p.page.getByRole('heading',{name:'Join Versus'}).waitFor();
+      await p.join(['Noa','Lee','Gali'][i]);
+    }));
+    await Promise.all(all.map(p=>p.team()));
+    await host.snap('loft');
+    await host.turn(-109,-2);
+    await host.page.keyboard.down('f');
+    await Promise.all(all.map(p=>p.reached(()=>p.frames.some(e=>e.kind==='player'&&e.player===host.id))));
+    await host.page.keyboard.up('f');
+    await host.page.getByText('1 / 7',{exact:true}).waitFor();
+    await host.snap('versus');
+    await host.page.keyboard.down('s');
+    await host.page.getByRole('button',{name:/Return to park/}).waitFor();
+    await host.page.keyboard.up('s');
+    await host.page.keyboard.press('q');
+    await Promise.all(all.map(p=>p.reached(()=>p.state.players.some(q=>q.id===host.id&&q.zone==='park'))));
+    await host.page.getByRole('button',{name:/Enter loft/}).waitFor();
+    await host.reached(()=>host.state.time>host.state.players.find(p=>p.id===host.id).travelUntil);
+    await host.page.keyboard.press('q');
+    await Promise.all(all.map(p=>p.reached(()=>p.state.players.every(q=>q.zone==='sky'))));
+    for (const p of all)assert.deepEqual(p.errors,[]);
+    console.log('Versus across apartments, lift exit and re-entry reached all four browsers.');
+  } finally {await Promise.all(all.map(p=>p.trace()));}
+});
+
+// AC: Vercel invitations reach the same four-player Railway room after a network interruption.
+// Behavior: Host a protected game → three guests follow the HTTPS link → reconnect over WSS with scores intact.
+// @category: e2e
+// @dependency: full-system
+// @complexity: high
+// ROI: 10
+test('the split release keeps invitations on the website and recovers four WSS players', {timeout:240000},async t=>{
+  const all=await Promise.all(['online-host','guest1','guest2','guest3'].map(name=>participant(t,name,{localTLS:true})));
+  const {url,hostCode,drop,endpoint}=await startOnline(t);
+  const [host,...guests]=all;
+  try {
+    await host.open(url);
+    assert.equal(host.sockets.length,0);
+    await host.button('Create room').click();
+    await host.join('Ari');
+    await host.page.getByLabel('Host code').fill(hostCode);
+    await host.page.getByRole('dialog').getByRole('button',{name:'Create room'}).click();
+    await host.button('Enter park').waitFor();
+    const link=await host.page.getByLabel('Private invitation').inputValue();
+    assert.equal(new URL(link).origin,url);
+    assert.match(link.slice(url.length),/^\/#room=[A-Za-z0-9_-]{32}$/);
+    await host.button('Enter park').click();
+    await Promise.all(guests.map(async p=>{await p.open(link);await p.join(p.label);}));
+    await Promise.all(all.map(p=>p.team()));
+    const ids=all.map(p=>p.id);
+    await host.page.keyboard.press('f');
+    await Promise.all(all.map(p=>p.reached(()=>p.state.players[0].tags===1)));
+    drop();
+    await Promise.all(all.map(p=>p.reached(()=>p.welcomes===2&&p.state?.players.every(q=>!q.away))));
+    await Promise.all(all.map(p=>p.team()));
+    assert.deepEqual(all.map(p=>p.id),ids);
+    const start=host.state.players[0].stride;
+    await host.page.keyboard.down('w');
+    await Promise.all(all.map(p=>p.reached(()=>p.state.players[0].stride>start)));
+    await host.page.keyboard.up('w');
+    for(const p of all) {
+      assert.equal(p.state.host,host.id);
+      assert.equal(p.state.players[0].tags,1);
+      assert.equal(p.page.url(),link);
+      assert.ok(p.sockets.every(socket=>socket===endpoint));
+    }
+    await Promise.all(all.map(p=>p.leave()));
+    for(const p of all) {
+      assert.equal(p.page.url(),url+'/');
+      assert.deepEqual(p.errors,[]);
+    }
+  } finally {await Promise.all(all.map(p=>p.trace()));}
+});
