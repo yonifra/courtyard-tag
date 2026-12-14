@@ -11,47 +11,49 @@ const arc=(t,a,b)=>ease((t-a)/(b-a));
 const pulseShape=(t,peak,end)=>arc(t,0,peak)*(1-arc(t,peak,end));
 
 export function accent(t) {
-  return pulseShape(t,.046,.128)-.21*pulseShape(t-.108,.052,.176);
+  return pulseShape(t,.036,.117)-.14*pulseShape(t-.094,.033,.082);
 }
 
 // The support foot travels back at exactly the body's speed. The swing
 // foot rolls off the toe, clears the ground, then leads with its heel.
-function footPath(phase,run,stride,stance) {
+function footPath(phase,run,stride,stance,sideways) {
   const reach=stride*stance*.5;
-  const toe=mix(.36,.59,run),heel=-.155+.12*run;
+  const toe=mix(.4,.66,run),heel=mix(-.19,-.073,run);
   if(phase<stance) {
     const f=phase/stance;
-    return {travel:reach*(1-2*f),roll:heel*(1-arc(f,0,.21))+toe*arc(f,.64,1),lift:0};
+    return {travel:reach*(1-2*f),roll:heel*(1-arc(f,0,.23))+toe*arc(f,.59,1),lift:0};
   }
   const t=(phase-stance)/(1-stance);
-  const fold=arc(t,0,.205)*(1-arc(t,.205,.7));
-  const travel=reach*(2*ease(t)-1)-sin(2*PI*t)*(.035+run*.046)-run*.113*fold;
-  const roll=mix(toe,heel,arc(t,.22,.915))+(.194+.295*run)*fold;
-  const lift=sin(PI*t)**1.58*(.132+.189*run)*(1.14-.33*t);
+  const fold=arc(t,0,.218)*(1-arc(t,.218,.655));
+  // Match forward velocity at both seams; keep lateral steps inside the hip's reach.
+  const sweep=stride*(1-stance)*t*(1-t)*((1-t)**3-t**19);
+  const travel=reach*(2*ease(t)-1)-(sweep+(.036+.166*run)*fold)*(1-.81*sideways**2);
+  const roll=mix(toe,heel,arc(t,.18,.84))+(.143+.23*run)*fold;
+  const lift=sin(PI*t)**1.74*(.088+.242*run)*(1.32-.69*t);
   return {travel,roll,lift};
 }
 
 function legGoal(p,area,side,weight,run,length,stance,forward,left,air) {
   const phase=(p.stride+(side===1?0:.5))%1;
-  const {travel,roll,lift}=footPath(phase,run,length,stance);
+  const {travel,roll,lift}=footPath(phase,run,length,stance,left);
   const d=weight*travel;
   const cross=abs(left)*weight;
-  let x=side*(.126-.039*weight+.019*p.draw)+left*d;
-  let z=-.008+forward*d+side*.123*cross;
+  let x=side*(.126-.033*weight+.019*p.draw+.03*cross)+left*d;
+  let z=-.008+forward*d+side*(.139*cross+.046*p.draw*(1-weight));
   const cx=cos(p.heading),sx=sin(p.heading);
   const wx=p.x-x*cx+z*sx,wy=p.y+x*sx+z*cx;
   const floor=elevation(area,wx,wy);
   const toe=elevation(area,wx+.206*sx,wy+.206*cx);
   const heel=elevation(area,wx-.083*sx,wy-.083*cx);
   const grade=clamp((toe-heel)/.289,-.37,.37);
-  let pitch=weight*roll-Math.atan(grade);
+  let pitch=weight*roll*forward-Math.atan(grade);
   // Rotate the sole about the point touching the surface, not about the ankle.
   const edge=pitch>0?.206:-.083;
   const adjustment=.203*sin(pitch)+edge*(1-cos(pitch));
   z+=adjustment;
   const support=max(floor+.203*cos(pitch),toe+.203*cos(pitch)+.206*sin(pitch),
     heel+.203*cos(pitch)-.083*sin(pitch));
-  let y=clamp(support-p.z,.026,.405)+lift*weight;
+  let y=clamp(support-p.z,.026,.405)+lift*weight*(1-.39*abs(left));
   if(air) {
     const lead=side*(sin(TAU*p.stride)>.0?-1:1);
     const rising=clamp(p.vz/5.45,-1,1);
@@ -103,72 +105,78 @@ export function bindMotion(avatar) {
   function pose(p,area,age=1) {
     const speed=hypot(p.vx,p.vy),ground=1-ease(p.air),air=1-ground;
     const cx=cos(p.heading),sx=sin(p.heading);
-    const left=(p.vy*sx-p.vx*cx)/max(.015,speed);
-    const forward=(p.vx*sx+p.vy*cx)/max(.015,speed);
+    const moving=max(.23,speed,.76*p.speed);
+    const left=(p.vy*sx-p.vx*cx)/moving;
+    const forward=(p.vx*sx+p.vy*cx)/moving;
     const {run,length,stance}=gait(p.speed,left);
     const phase=p.stride*TAU;
-    const walk=ease(p.speed/1.96)*ground;
+    const walk=ease(p.speed/1.86)*ground;
+    const drive=clamp((speed-p.speed)/2.8,-1,1)*ground;
     const turn=clamp(p.turn/5,-1,1);
     const aim=ease(p.draw);
-    const wind=arc(p.draw,.115,.94);
-    const extension=arc(p.draw,.38,1);
+    const wind=arc(p.draw,.055,.82);
+    const extension=arc(p.draw,.31,.96);
     const kick=accent(age)*aim;
     const landing=pulseShape(.25-p.land,.052,.25);
     const follow=clamp(Math.atan2(sin(p.yaw-p.heading),cos(p.yaw-p.heading)),-.58,.58);
     const cycle=phase-stance*PI;
     const shift=walk*cos(cycle);
-    const twist=-walk*sin(cycle)*forward;
-    const weight=walk*(1-run*.44);
-    const footRoll=.034*shift*(1-run);
-    rotation.Pelvis=rotate(.025*walk,twist*.094+.165*left*aim,footRoll);
+    const twist=walk*sin(cycle-.12)*forward;
+    const weight=walk*(1-run*.46);
+    rotation.Pelvis=rotate(.029*walk,twist*(.096+.04*run)+.154*left*aim,
+      (.046-.023*run)*shift-.035*left*walk);
     const spread=poseLegs(p,area,walk,run,length,stance,forward,left,air);
-    const motion=vec(.028*shift-.012*turn,0,.014*weight*sin(2*cycle));
-    motion.y=walk*(-.049+.023*cos(2*cycle)-.056*run*cos(2*cycle))
-      -.018*aim-.089*landing-.027*air;
+    const motion=vec((.032-.016*run)*shift-.016*turn,0,.011*weight*sin(2*cycle)-.022*kick);
+    motion.y=walk*mix(-.051+.026*cos(2*cycle),-.061-.044*cos(2*cycle+.55),run)
+      -.022*aim-.101*landing-.026*air-.021*abs(drive)+ground*clamp(p.viewZ-p.z,-.12,.058);
     for(const leg of spread) {
       const {point}=leg.goal;
       const dx=point.x-leg.hip.x-motion.x,dz=point.z-leg.hip.z-motion.z;
-      const available=sqrt(max(.07,.722**2-dx*dx-dz*dz));
+      const available=sqrt(max(.07,.711**2-dx*dx-dz*dz));
       motion.y=min(motion.y,point.y+available-leg.hip.y);
     }
     motion.y=max(-.20,motion.y);
     hip.position.copy(hipRest).add(motion);
     for(const {side,goal,hip:position} of spread) {
       const leg=solve(bind['Thigh'+side],bind['Shin'+side],bind['Foot'+side],
-        position.add(motion),goal.point,vec(side==='L'?.119:-.119,0,1));
+        position.add(motion),goal.point,vec((side==='L'?.137:-.137)+.39*left,0,1));
       rotation['Thigh'+side]=leg.upper;
       rotation['Shin'+side]=leg.lower;
       rotation['Foot'+side]=goal.rotation;
     }
     const torso=around(bind.Chest,pelvis,rotation.Pelvis).add(motion);
-    const action=1-aim*.8;
-    const pitch=.034*walk+.152*run*walk*forward+.097*landing+.071*aim-.26*p.pitch*aim-.048*kick;
-    rotation.Chest=rotate(pitch,-.153*twist*action-.061*turn-.154*aim-.33*follow*aim,
-      -.058*shift*action+.085*turn+.039*left*walk);
-    rotation.Head=rotate(-.56*p.pitch*aim-.021*kick+.018*landing,-.81*follow-.046*turn,-.018*shift);
+    const action=1-aim*.69;
+    const pitch=.031*walk+.176*run*walk*forward*action+.094*drive+.134*landing+.095*aim
+      -.28*p.pitch*aim-.067*kick+.016*walk*sin(2*cycle);
+    rotation.Chest=rotate(pitch,-(.139+.068*run)*twist*action-.062*turn-.184*aim-.38*follow*aim,
+      -.041*shift*action+.094*turn-.077*left*walk+.028*kick);
+    rotation.Head=rotate(-.61*p.pitch*aim+.047*run*walk-.013*kick+.032*landing,
+      -.9*follow-.04*turn,-.013*shift+.029*turn);
     const shoulderCenter=vec(0,1.484,-.001).sub(bind.Chest).applyQuaternion(rotation.Chest).add(torso);
     const aimFrame=rotate(-p.pitch,-follow,0);
     for(const [s,side] of [[1,'L'],[-1,'R']]) {
       const upper='Upper'+side,lower='Lower'+side;
       const right=side==='R';
       const shoulder=bind[upper].clone().sub(bind.Chest).applyQuaternion(rotation.Chest).add(torso);
-      const swing=sin(cycle)*s*walk*(forward+.28*left);
+      const swing=sin(cycle-.21)*s*walk*(forward+.34*left);
       const travel=clamp(swing,-1,1);
-      const wrist=vec(s*(.073+.034*walk+.16*air),-.585+.087*travel**2+.156*run*walk+.21*air,
-        .066+travel*(.249+.11*run)+.117*run*walk+s*.14*air).add(shoulder);
+      const pump=run*walk;
+      const wrist=vec(s*(.085+.021*walk+.153*air-.075*pump*travel),
+        mix(-.571+.111*travel**2,-.313+.231*travel+.039*travel**2,pump)+.193*air+.044*landing,
+        .093+travel*.221+.079*pump+s*.14*air).add(shoulder);
       const near=right?vec(-.286,1.052,.114):vec(.248,1.113,.195);
       near.add(motion);
       const draw=arc(p.draw,0,right?.31:.44);
       wrist.lerp(near,draw);
-      const raised=vec(right?-.152:.012,right?-.108:-.062,right?.5:.534);
-      raised.y+=.026*ease(p.focus)+.044*kick;
-      raised.z+=.028*ease(p.focus)-.077*kick;
+      const raised=vec(right?-.167:-.046,right?-.104:-.137,right?.453:.488);
+      raised.y+=.036*ease(p.focus)+.037*kick+.012*walk*cos(2*cycle+.22);
+      raised.z+=.042*ease(p.focus)-.067*kick-.029*pump;
       raised.applyQuaternion(aimFrame).add(shoulderCenter);
       const ready=right?vec(-.323,1.271,.377):vec(.208,1.222,.415);
       ready.add(motion);
       wrist.lerp(ready,wind).lerp(raised,extension);
       const arm=solve(bind[upper],bind[lower],palm[side],shoulder,wrist,
-        vec(s*(.37+.26*aim),-.85,-.88+.48*extension));
+        vec(s*(.35+.29*aim),-.82+.16*pump,-.93+.54*extension));
       rotation[upper]=arm.upper;
       rotation[lower]=arm.lower;
       if(right) {
@@ -176,8 +184,8 @@ export function bindMotion(avatar) {
         grip.addScaledVector(vec(0,.059,0).applyQuaternion(aimFrame),wind);
       }
     }
-    orientation.copy(rotate(mix(1.61,-p.pitch,wind)-.154*kick,
-      -.11*(1-wind)-follow*wind,.38*sin(PI*aim)-.046*kick));
+    orientation.copy(rotate(mix(1.61,-p.pitch,wind)-.107*kick,
+      -.11*(1-wind)-follow*wind,.29*sin(PI*aim)-.038*kick+.017*shift));
     for(const [key,{node,rest:base,parentInverse}] of rest) {
       const previous=rotation[node.parent.name]??identity;
       node.quaternion.copy(parentInverse).multiply(previous.clone().invert()).multiply(rotation[key]).multiply(base);

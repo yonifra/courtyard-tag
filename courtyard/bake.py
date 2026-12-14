@@ -23,7 +23,8 @@ bird=parts['body'].parent
 fx=bpy.data.collections.new('13 | Pulse animation')
 sc.collection.children.link(fx)
 step=sc.render.fps
-for label,frame in [('Walk',8),('Draw',47),('Pulse',67),('Takeoff',69),('Stow',128),('Land',209)]:
+for label,frame in [('Walk',8),('Draw',47),('Pulse',67),('Takeoff',69),('Stow',128),
+                    ('Sprint',155),('Slow down',203),('Land',209)]:
     sc.timeline_markers.new(label,frame=frame)
 
 
@@ -170,7 +171,7 @@ for i,f in enumerate(clip['frames'],1):
     key(follow.data,i,'lens')
 
 sc.frame_set(1)
-rig.animation_data.action.name='Earl | Walk, draw, tag, recover'
+rig.animation_data.action.name='Earl | Walk, draw, tag, sprint'
 sc['Performance']='1–229 at 30 fps | press Space to play; timeline markers show the beats.'
 bpy.ops.object.select_all(action='DESELECT')
 rig.select_set(True)

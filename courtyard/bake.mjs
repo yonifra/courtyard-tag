@@ -28,7 +28,8 @@ let fired=-1;
 const bird=13;
 for(let step=0;step<=456;step++) {
   const t=step/60;
-  input.forward=step>13&&step<104?1:0;
+  input.forward=(step>13&&step<104)||(step>=291&&step<=419)?1:0;
+  input.run=step>306&&step<403;
   input.draw=step>=93&&step<253;
   input.tap=step===131;
   const turn=ease((t-1.31)/.79)*(1-ease((t-3.36)/1.61));

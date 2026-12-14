@@ -155,9 +155,11 @@ function walkAxis(level,p,axis,amount) {
 
 // One full left/right cycle, measured in metres rather than frames.
 export function gait(speed,side) {
-  const run=ease((speed-WALK_SPEED)/(RUN_SPEED-WALK_SPEED));
-  const length=(1.52+1.16*run)*(1-.26*side*side);
-  return {run,length,stance:(.708-.057*run)/Math.max(1.36,length)};
+  const run=ease((speed-2.05)/3.45);
+  // Gain speed by covering more ground between contacts, not by spinning the legs faster.
+  const length=1.19+.39*ease(speed/WALK_SPEED)+max(0,speed-WALK_SPEED)*.46;
+  const stance=(.774-.034*run)*(1-.52*side*side)/length;
+  return {run,length,stance};
 }
 
 export function move(level,p,input,dt) {
@@ -184,7 +186,7 @@ export function move(level,p,input,dt) {
   const swivel=clamp(delta*(1-Math.exp(-dt*(input.draw?22:15))),-dt*12,dt*12);
   p.heading+=swivel;
   p.turn+=(clamp(swivel/dt,-5,5)-p.turn)*(1-Math.exp(-dt*12));
-  p.speed+=(distance/dt-p.speed)*(1-Math.exp(-dt*24));
+  p.speed+=(distance/dt-p.speed)*(1-Math.exp(-dt*14));
   const side=distance>1e-6?(dy*sin(p.heading)-dx*cos(p.heading))/distance:0;
   if(p.grounded)p.stride+=distance/gait(p.speed,side).length;
   const h=elevation(level,p.x,p.y);
