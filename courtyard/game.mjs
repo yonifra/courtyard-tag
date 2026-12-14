@@ -1,5 +1,5 @@
 import ground from './.build/ground.json';
-import {addPlayer, areaFor, CAPACITY, clamp, COLORS, createWorld, doorAt, drawProgress, ease, emptyInput, levelFrom,
+import {addPlayer, alignCar, areaFor, CAPACITY, carAt, clamp, COLORS, createWorld, doorAt, drawProgress, ease, emptyInput, levelFrom,
   PROTOCOL, REJOIN_GRACE_MS, restart, RUN_SPEED, RUSH_TIME, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
 import {makeView} from './view.mjs';
 
@@ -23,6 +23,7 @@ let input=emptyInput(),pending=0,lookPointer,walkPointer,padX=0,padY=0;
 let mouseFire=false,mouseFocus=false,touchFocus=false,firePointer,onlineFrame=0,tipUntil=0,hitUntil=0,noticeUntil=0;
 let roster='',inviteLink='',sound=true,audio=null,locked=false;
 let footstep=0,previousZone='',lastRush=0,seenDone=false,finishTime=0;
+let previousCar=-1,brakePointer,orbit=0,orbitUntil=0;
 const me=()=>world.players.find(p=>p.id===id);
 const active=()=>mode!=='menu'&&!dialog.open&&!world.done;
 
@@ -66,12 +67,34 @@ function flutter() {
   source.start(now);
 }
 
-function feedback(p) {
+function vehicleControls(p) {
+  const driving=p.car>=0;
+  previousCar=p.car;
+  orbit=0;
+  $('hud').classList.toggle('driving',driving);
+  for(const key of ['equip','fire','focus'])show(key,!driving&&mode!=='explore');
+  show('dash',driving);show('brake',driving);show('jump',!driving);
+}
+
+function feedback(p,dt) {
   if(p.rush>lastRush+.12)chirp(320,1250,.23,.053);
   lastRush=p.rush;
+  if(p.zone!==previousZone||p.car!==previousCar) {
+    input=emptyInput(p.yaw,p.pitch);
+    neutral();
+    footstep=Math.floor(2*p.stride);
+  }
+  if(p.car!==previousCar) {
+    vehicleControls(p);
+    tipUntil=performance.now()+5400;
+    chirp(160,p.car>=0?420:95,.16,.06);
+  }
+  if(p.car>=0) {
+    if(p.speed>1 && performance.now()>orbitUntil)orbit*=Math.exp(-dt*5);
+    p.yaw=p.heading+orbit;
+  }
   if(p.zone!==previousZone) {
     previousZone=p.zone;
-    footstep=Math.floor(2*p.stride);
     toast(p.zone==='sky'?'Sky Court  ·  Apartment gallery':'Back in the park');
     chirp(343,713,.23,.047);
     if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
@@ -87,9 +110,10 @@ function feedback(p) {
 function neutral() {
   keys.clear();
   padX=padY=0;
-  lookPointer=walkPointer=firePointer=null;
+  lookPointer=walkPointer=firePointer=brakePointer=null;
   mouseFire=mouseFocus=touchFocus=false;
   $('fire').classList.remove('held');
+  $('brake').classList.remove('held');
   $('pad').classList.remove('sprint');
   input={...emptyInput(input.yaw,input.pitch),draw:input.draw};
   $('pad').firstElementChild.style.transform='';
@@ -153,7 +177,7 @@ function begin() {
   footstep=0;lastRush=0;
   show('menu',false);show('hud',true);show('notice',false);
   show('invite',mode==='online');show('team',mode==='online');
-  show('equip',mode!=='explore');show('fire',mode!=='explore');show('focus',mode!=='explore');
+  vehicleControls(me());
   show('players',mode==='online');
   $('taskSvg').setAttribute('href',mode==='explore'?'#walk':'#pulse');
   tipUntil=performance.now()+7400;
@@ -175,6 +199,7 @@ function controls() {
   text('resume','Resume');
   if(online)setInvite();
   modal('controls',mode==='menu'?'Controls':online?'Room menu':'Paused',
+    mode!=='menu'&&me().car>=0?'Stay on the street loop. Reverse with S, or pull back on the pad. Use Q or Exit car to park.':
     online?'The room stays live. Use the mint lifts to travel between the park and the lofts.':
     mode==='explore'?'Follow the mint arrows out to the streets, or take a lift to the lofts.':
     'Tag any 10 gold dots. Mint arrows give you a speed boost. Jump the striped hurdles. Mint diamonds mark lifts to the lofts.',
@@ -276,12 +301,22 @@ function sendControls() {
   }
 }
 
+function networkCars(poses,k) {
+  world.cars.forEach((car,i)=>{
+    for(const key of ['x','y','z','yaw','tilt','speed','steer','travel'])
+      car[key]+=(poses[i][key]-car[key])*k;
+    alignCar(car);
+  });
+}
+
 function applyState(msg,joining) {
   const previousHost=world.host;
   const first=mode!=='online',fresh=!latest||msg.round!==previousRound;
   if(first||fresh) {
     previousRound=msg.round;
-    world={...structuredClone(msg),level};
+    const {level:map,cars}=createWorld(level,msg.mode);
+    world={...structuredClone(msg),level:map,cars};
+    networkCars(msg.cars,1);
     input=emptyInput(me().yaw,me().pitch);mode='online';
     begin();
     if(first&&!joining&&!msg.done)showInvite();
@@ -293,7 +328,7 @@ function applyState(msg,joining) {
   } else {
     world.players=msg.players.map(p=>{
       const prior=world.players.find(q=>q.id===p.id);
-      if(!prior||prior.zone!==p.zone){
+      if(!prior||prior.zone!==p.zone||prior.car!==p.car){
         if(p.id===id)input=emptyInput(p.yaw,p.pitch);
         return {...p};
       }
@@ -388,12 +423,16 @@ function networkStep(dt) {
   const k=1-Math.exp(-dt*25);
   world.time=world.done?latest.time:Math.min(world.time+dt,latest.time+.079);
   if(latest.time-world.time>.11)world.time=latest.time;
+  networkCars(latest.cars,k);
   for (const p of world.players) {
     const update=latest.players.find(q=>q.id===p.id);
     if(!update)continue;
     for(const a of ['x','y','z','viewZ','vx','vy','vz','air','turn','land','focus','stride','speed','stepX','stepY','heading','pitch','yaw'])
       p[a]+=(update[a]-p[a])*k;
-    if (p.id===id) {
+    if(p.car>=0) {
+      const car=world.cars[p.car];
+      p.x=car.x;p.y=car.y;p.z=car.z;p.yaw=p.heading=car.yaw;
+    } else if (p.id===id) {
       p.pitch=input.pitch;p.yaw=input.yaw;
       // Pose the local hands immediately; the server alone awards tags.
       p.draw=drawProgress(p,input,dt,update.cooldown);
@@ -449,7 +488,7 @@ window.addEventListener('hashchange',()=>{
 $('invite').onclick=showInvite;
 $('copy').onclick=copyInvite;
 $('nativeShare').onclick=shareInvite;
-$('use').onclick=useLift;
+$('use').onclick=interact;
 $('pause').onclick=controls;
 $('resume').onclick=resume;
 $('back').onclick=back;
@@ -473,7 +512,7 @@ dialog.addEventListener('cancel',e=>{
 });
 
 function equip() {
-  if(!active()||mode==='explore')return;
+  if(!active()||mode==='explore'||me().car>=0)return;
   mouseFocus=touchFocus=false;
   input.draw=!input.draw;input.tap=input.fire=input.focus=false;
   chirp(377,input.draw?664:168,.144,.04);
@@ -481,7 +520,7 @@ function equip() {
 }
 
 function updateFocus() {
-  if(!active()||mode==='explore')return;
+  if(!active()||mode==='explore'||me().car>=0)return;
   input.focus=mouseFocus||touchFocus||keys.has('KeyZ');
   if(input.focus)input.draw=true;
   sendControls();
@@ -493,7 +532,7 @@ $('focus').onclick=()=>{
 };
 
 function trigger() {
-  if(!active()||mode==='explore')return;
+  if(!active()||mode==='explore'||me().car>=0)return;
   input.draw=true;input.tap=true;
   input.touch=!!firePointer||touch.matches;
   input.fire=!!firePointer||mouseFire||keys.has('KeyF');
@@ -501,14 +540,23 @@ function trigger() {
   sendControls();
 }
 
-function useLift() {
-  if(!active()||doorAt(level,me())<0)return;
+function interact() {
+  if(!active())return;
+  const p=me();
+  if(p.car<0&&doorAt(level,p)<0&&carAt(world,p)<0)return;
   input.use=true;
   canvas.focus({preventScroll:true});
   sendControls();
 }
 
 function look(x,y,amount) {
+  if(me().car>=0) {
+    if(x) {
+      orbit=clamp(orbit+x*amount,-Math.PI,Math.PI);
+      orbitUntil=performance.now()+750;
+    }
+    return;
+  }
   input.yaw+=x*amount;
   input.pitch=clamp(input.pitch-y*amount,-1.12,1.09);
 }
@@ -530,18 +578,21 @@ window.addEventListener('keydown',e=>{
   if(['Space','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.code))e.preventDefault();
   keys.add(e.code);
   if(e.repeat)return;
-  if(e.code==='Space')input.jump=true;
+  if(e.code==='Space') {
+    if(me().car>=0)readControls(0,true);
+    else input.jump=true;
+  }
   if(e.code==='KeyE')equip();
   if(e.code==='KeyF')trigger();
   if(e.code==='KeyC')copyInvite();
   if(e.code==='KeyI')showInvite();
-  if(e.code==='KeyQ')useLift();
+  if(e.code==='KeyQ')interact();
   if(e.code==='KeyZ')updateFocus();
 });
 window.addEventListener('keyup',e=>{
   keys.delete(e.code);
   if(e.code==='KeyZ')updateFocus();
-  if(e.code==='KeyF'&&active())readControls(0,true);
+  if(active()&&(e.code==='KeyF'||e.code==='Space'&&me().car>=0))readControls(0,true);
 });
 window.addEventListener('blur',()=>{if(active())neutral();});
 document.addEventListener('visibilitychange',()=>{
@@ -609,6 +660,12 @@ $('fire').onpointerdown=e=>{
   trigger();
 };
 $('fire').onclick=e=>{if(e.detail===0 && !e.pointerType)trigger();};
+$('brake').onpointerdown=e=>{
+  if(!active()||me().car<0||brakePointer!=null)return;
+  brakePointer=e.pointerId;
+  $('brake').setPointerCapture(e.pointerId);
+  readControls(0,true);
+};
 function jump() {
   if(!active())return;
   input.jump=true;sendControls();
@@ -617,15 +674,16 @@ $('jump').onpointerdown=jump;
 $('jump').onclick=e=>{if(e.detail===0 && !e.pointerType)jump();};
 function lift(e) {
   if(e.pointerId===lookPointer?.id)lookPointer=null;
-  const stickUp=e.pointerId===walkPointer,fireUp=e.pointerId===firePointer?.id;
+  const stickUp=e.pointerId===walkPointer,fireUp=e.pointerId===firePointer?.id,brakeUp=e.pointerId===brakePointer;
   if(stickUp){
     padX=padY=0;walkPointer=null;
     $('pad').firstElementChild.style.transform='';
     $('pad').classList.remove('sprint');
   }
   if(fireUp){firePointer=null;$('fire').classList.remove('held');}
+  if(brakeUp)brakePointer=null;
   if(e.pointerType==='mouse' && e.type==='pointercancel')neutral();
-  if((stickUp||fireUp)&&active())readControls(0,true);
+  if((stickUp||fireUp||brakeUp)&&active())readControls(0,true);
 }
 window.addEventListener('pointerup',lift);
 window.addEventListener('pointercancel',lift);
@@ -634,11 +692,14 @@ function readControls(dt,immediate=false) {
   const axis=(plus,minus)=>Number(keys.has(plus))-Number(keys.has(minus));
   look(axis('ArrowRight','ArrowLeft'),axis('ArrowDown','ArrowUp')*.62,dt*(input.focus?.67:1.8));
   const pressure=Math.hypot(padX,padY);
+  const driving=me().car>=0;
   // Remap the outer half to a continuous walk-to-sprint range instead of an on/off switch.
-  const gain=pressure<=.5?2:(WALK_SPEED+(RUN_SPEED-WALK_SPEED)*ease(2*pressure-1))/(RUN_SPEED*pressure);
+  const gain=driving?1:pressure<=.5?2:(WALK_SPEED+(RUN_SPEED-WALK_SPEED)*ease(2*pressure-1))/(RUN_SPEED*pressure);
   input.forward=clamp(axis('KeyW','KeyS')+padY*gain,-1,1);
   input.right=clamp(axis('KeyD','KeyA')+padX*gain,-1,1);
   input.run=keys.has('ShiftLeft')||keys.has('ShiftRight')||pressure>.5;
+  input.brake=driving&&(brakePointer!=null||keys.has('Space'));
+  $('brake').classList.toggle('held',input.brake);
   input.touch=!!firePointer||touch.matches;
   input.fire=input.draw&&(mouseFire||!!firePointer||keys.has('KeyF'));
   if(mode==='online'&&(immediate||performance.now()-onlineFrame>32))sendControls();
@@ -691,6 +752,12 @@ function drawRadar(p) {
     radar.strokeStyle='#72ffe7';radar.lineWidth=3.5;
     radar.beginPath();radar.moveTo(-6,3);radar.lineTo(0,-3);radar.lineTo(6,3);radar.stroke();radar.restore();
   }
+  if(p.zone==='park')for(const [i,car] of world.cars.entries()){
+    if(world.players.some(q=>q.car===i))continue;
+    radar.save();radar.translate((car.x-p.x)*k,(p.y-car.y)*k);radar.rotate(car.yaw);
+    radar.fillStyle='#fff9e4';radar.beginPath();radar.roundRect(-5,-9,10,18,3);radar.fill();
+    radar.fillStyle='#173033';radar.fillRect(-4,-5,8,4);radar.fillRect(-4,4,8,2);radar.restore();
+  }
   for(const b of world.bots)if(p.zone==='park'&&!b.tagged) {
     const dx=(b.x-p.x)*k,dy=(p.y-b.y)*k;
     const s=Math.max(1,Math.hypot(dx,dy)/113);
@@ -708,23 +775,31 @@ function drawRadar(p) {
 function hud(now) {
   const p=me();
   if (!p)return;
-  const sky=p.zone==='sky', versus=world.mode==='versus';
+  const sky=p.zone==='sky', versus=world.mode==='versus',driving=p.car>=0;
   const sceneName=sky?'Sky Court':'Kfar Saba';
   text('objective',mode==='explore'?sceneName:versus?'Versus · tags':'Bots tagged');
-  text('score',mode==='explore'?'Free walk':versus?`${p.tags} / ${VERSUS_GOAL}`:
+  text('score',mode==='explore'?(driving?'Free drive':'Free walk'):versus?`${p.tags} / ${VERSUS_GOAL}`:
     `${world.bots.filter(b=>b.tagged).length} / ${TARGET_COUNT}`);
   const birdCount=world.flights.filter(t=>t>=0).length;
-  show('flock',!sky && birdCount>0 && mode!=='explore');
+  show('flock',!sky && !driving && birdCount>0 && mode!=='explore');
   text('birdCount',`Pigeons ${birdCount} / ${world.flights.length}`);
   show('rush',p.rush>0);
   if(p.rush>0)$('rushTime').style.transform=`scaleX(${p.rush/RUSH_TIME})`;
   const atDoor=doorAt(level,p)>=0;
-  text('useLabel',sky?'Return to park':'Enter loft');
-  show('use',atDoor);
-  show('radar',mode!=='explore'||sky);
+  const nearCar=driving||carAt(world,p)>=0;
+  text('useLabel',driving?'Exit car':nearCar?'Drive car':sky?'Return to park':'Enter loft');
+  const icon=nearCar?'#carIcon':'#lift';
+  if($('useIcon').getAttribute('href')!==icon)$('useIcon').setAttribute('href',icon);
+  show('use',atDoor||nearCar);
+  if(driving) {
+    const speed=world.cars[p.car].speed;
+    text('speed',String(Math.round(Math.abs(speed)*3.6)));
+    text('gear',Math.abs(speed)<.14?'P':speed>0?'D':'R');
+  }
+  show('radar',mode!=='explore'||sky||driving);
   text('equipLabel',input.draw?'Stow':'Draw');
   if($('focus').getAttribute('aria-pressed')!==String(input.focus))$('focus').setAttribute('aria-pressed',String(input.focus));
-  const reticle=mode!=='explore' && (touch.matches||input.draw||p.draw>.3);
+  const reticle=!driving && mode!=='explore' && (touch.matches||input.draw||p.draw>.3);
   show('cross',reticle);
   if(reticle) {
     const hit=target(world,p,input.touch||touch.matches);
@@ -736,14 +811,15 @@ function hud(now) {
   const waiting=versus&&world.players.length<2;
   show('tip',touch.matches?now>=noticeUntil && (waiting||now<tipUntil&&!p.rush)&&
     (mode!=='online'||innerWidth>innerHeight):now<tipUntil||waiting||sky!==versus);
-  text('tip',touch.matches?(waiting?'Invite a friend to start':mode==='explore'?'Push farther to sprint':'Hold and drag the gold button to aim and tag'):
+  text('tip',driving?(touch.matches?'Steer with the pad. Pull back to reverse.':'W / S  Drive   ·   A / D  Steer   ·   Space  Brake'):
+    touch.matches?(waiting?'Invite a friend to start':mode==='explore'?'Push farther to sprint':'Hold and drag the gold button to aim and tag'):
     waiting?'Invite a friend to start  ·  I':sky&&!versus?'Q at any lift to return to the park':
     !sky&&versus?'Light-tag friends in Sky Court  ·  Q at a mint lift':
-    mode==='explore'?'WASD  Move   ·   Shift  Run   ·   Space  Jump   ·   Q  Lift':
-    input.draw?'Click / F  Pulse   ·   Right click  Focus   ·   P  Menu':'WASD  Move   ·   E  Draw   ·   Q  Lift   ·   P  Menu');
-  if(mode!=='explore'||sky)drawRadar(p);
+    mode==='explore'?'WASD  Move   ·   Shift  Run   ·   Space  Jump   ·   Q  Car / lift':
+    input.draw?'Click / F  Pulse   ·   Right click  Focus   ·   P  Menu':'WASD  Move   ·   E  Draw   ·   Q  Car / lift   ·   P  Menu');
+  if(!$('radar').hidden)drawRadar(p);
   if(mode!=='online')return;
-  const list=world.players.map(p=>`${p.id}-${p.tags}-${p.zone}-${!!p.away}`).join(',');
+  const list=world.players.map(p=>`${p.id}-${p.tags}-${p.zone}-${p.car}-${!!p.away}`).join(',');
   if(roster===list)return;
   roster=list;
   text('team',`${world.players.length} / ${CAPACITY}`);
@@ -752,7 +828,7 @@ function hud(now) {
     const chip=document.createElement('i');
     chip.style.backgroundColor=COLORS[p.slot];
     const total=document.createElement('b');total.textContent=String(p.tags);
-    const place=p.away?'rejoining':p.zone==='park'?'park':'loft';
+    const place=p.away?'rejoining':p.car>=0?'driving':p.zone==='park'?'park':'loft';
     item.append(chip,`${p.slot+1} · ${p.name}${p.id===id?' (you)':''} · ${place}`,total);
     return item;
   }));
@@ -771,7 +847,10 @@ function frame(now) {
       pending+=dt;
       const inputs=new Map([[id,input]]);
       while(pending>=STEP) {
-        for(const e of tick(world,inputs))pulse(e);
+        for(const e of tick(world,inputs)) {
+          if(e.type==='notice')toast(e.message);
+          else pulse(e);
+        }
         pending-=STEP;
         if(world.done)break;
       }
@@ -780,7 +859,7 @@ function frame(now) {
       if(!finishTime)finishTime=now+415;
       if(now>=finishTime){seenDone=true;completed();}
     }
-    feedback(me());
+    feedback(me(),dt);
     hud(now);
   }
   view.draw(world,me(),dt,mode==='menu',mode==='explore');

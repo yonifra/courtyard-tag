@@ -29,11 +29,12 @@ function mesh(parent,geometry,material,pos) {
 
 function placePark(scene,gltf) {
   const groups=new Map();
-  const park=new T.Group(),sky=new T.Group(),flock=[];
+  const park=new T.Group(),sky=new T.Group(),flock=[],vehicles=[];
   scene.add(park,sky);
   gltf.updateMatrixWorld(true);
   gltf.traverse(o=>{
     if (Number.isInteger(o.userData.birdIndex))flock[o.userData.birdIndex]=o;
+    if (Number.isInteger(o.userData.carIndex))vehicles[o.userData.carIndex]=o;
     if(!o.isMesh||o.userData.piece)return;
     const zone=o.userData.zone==='sky'?sky:park;
     const name=o.material.name.split('|').pop().trim();
@@ -86,6 +87,40 @@ function placePark(scene,gltf) {
     }
     return {root,shadow:blob(park,.38),...pieces};
   });
+  const finish={vertexColors:true,side:T.DoubleSide,envMap:scene.background,combine:T.MixOperation};
+  const enamel=new T.MeshPhongMaterial({...finish,specular:0x545454,shininess:58,reflectivity:.075});
+  const glass=new T.MeshPhongMaterial({...finish,specular:0x475665,shininess:96,reflectivity:.24});
+  const wheels=new T.MeshPhongMaterial({vertexColors:true,side:T.DoubleSide,shininess:21});
+  const cars=vehicles.map(root=>{
+    const tires=[],tail=new T.MeshBasicMaterial({vertexColors:true});
+    for(const part of root.children) {
+      const name=part.userData.piece;
+      if(name==='tail')part.material=tail;
+      else if(name==='glass')part.material=glass;
+      else if(name==='body')part.material=part.material.name.endsWith('coachwork')?enamel:wheels;
+      else {
+        tires.push({part,front:name.startsWith('front')});
+        part.material=wheels;
+      }
+      part.receiveShadow=true;
+    }
+    park.add(root);
+    const shade=blob(root,3.15);
+    shade.scale.y=6.1;shade.position.y=.025;shade.material.opacity=.93;
+    return {root,tires,tail};
+  });
+  function placeCars(world) {
+    if(!park.visible)return;
+    for(const [id,car] of world.cars.entries()) {
+      const {root,tires,tail}=cars[id];
+      root.position.set(car.x,car.z+.008,-car.y);
+      root.rotation.set(car.tilt,-car.yaw,0,'YXZ');
+      for(const {part,front} of tires)
+        part.rotation.set(-car.travel/.338,front?-car.steer*.475:0,0,'YXZ');
+      const occupied=world.players.some(p=>p.car===id);
+      tail.color.setScalar(occupied?(Math.abs(car.speed)<.3?2.4:1):.42);
+    }
+  }
   let location='';
   function select(zone) {
     if (location===zone)return false;
@@ -115,7 +150,7 @@ function placePark(scene,gltf) {
       shadow.material.opacity=.69-.52*open;
     }
   }
-  return {select,fly};
+  return {select,fly,placeCars};
 }
 
 function markerTexture() {
@@ -266,11 +301,16 @@ function actor(scene,template,p,own) {
   function repaint(p,world,firstPerson,distance) {
     const area=areaFor(world.level,p);
     root.visible=!firstPerson;
+    avatar.visible=shadow.visible=p.car<0;
     root.position.set(p.x,p.z,-p.y);
     root.rotation.y=PI-p.heading;
     if(nameplate) {
       const size=Math.min(1,distance/4.25);
       nameplate.scale.set(1.88*size,.34*size,1);
+    }
+    if(p.car>=0) {
+      device.visible=shield.visible=false;
+      return;
     }
     const {grip,orientation,kick}=pose(p,area,world.time-last);
     device.position.copy(grip);
@@ -438,13 +478,13 @@ export async function makeView(canvas,progress) {
     for(const {event} of queued)if(event.zone===me.zone&&event.player===me.id)shotTime=world.time;
     camera.lookAt(dir.add(camera.position));
     const zoom=ease(me.draw)*ease(me.focus);
-    if(!home&&!reduced.matches) {
+    if(!home&&me.car<0&&!reduced.matches) {
       const walk=ease(me.speed/WALK_SPEED)*(1-zoom)*(1-me.air);
       camera.rotateZ(-.0034*walk*sin(me.stride*2*PI)+.0016*me.turn*(1-zoom));
     }
     const sprint=ease((me.speed-WALK_SPEED)/(RUN_SPEED-WALK_SPEED));
     const rush=ease((RUSH_TIME-me.rush)/.21)*ease(me.rush/.49);
-    camera.fov=home?53:56-3*ease(me.draw)-21*zoom
+    camera.fov=home?53:me.car>=0?59+(reduced.matches?0:6*ease(me.speed/16)):56-3*ease(me.draw)-21*zoom
       +(reduced.matches?0:(4+3*rush)*sprint*(1-zoom)+.53*accent(world.time-shotTime));
     // Maintain shoulder clearance in portrait without shifting the reticle off the game ray.
     if(!home && camera.aspect<.86)
@@ -479,6 +519,7 @@ export async function makeView(canvas,progress) {
       obj.locator.position.y=.71+.056*sin(world.time*3.7);
       groundShadow(obj.ground,world.level,bot.x,bot.y);
     }
+    scenery.placeCars(world);
     scenery.fly(world);
     effects(dt,me.zone);
     renderer.render(scene,camera);

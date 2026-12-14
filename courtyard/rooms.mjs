@@ -2,7 +2,7 @@ import {createServer} from 'node:http';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
 import {WebSocket, WebSocketServer} from 'ws';
-import {CAPACITY, PROTOCOL, REJOIN_GRACE_MS, STEP, addPlayer, createWorld, emptyInput, restart, snapshot, tick, validInput} from './world.mjs';
+import {CAPACITY, PROTOCOL, REJOIN_GRACE_MS, STEP, addPlayer, createWorld, emptyInput, restart, snapshot, stopCar, tick, validInput} from './world.mjs';
 import {httpsOrigin} from './online/origin.mjs';
 
 // A client first sends {type:"create"|"join",version,name,room?,mode?}.
@@ -88,7 +88,10 @@ export function gameServer({level,html,publicOrigin:site,hostCode}) {
       if (!connected || room.world.done) continue;
       room.pending+=dt;
       while (room.pending>=STEP) {
-        for (const e of tick(room.world,room.inputs)) broadcast(room,e);
+        for (const e of tick(room.world,room.inputs)) {
+          if(e.type==='notice')send(room.clients.get(e.player).socket,e);
+          else broadcast(room,e);
+        }
         room.pending-=STEP;
         if (++room.frame%3===0 || room.world.done)broadcast(room,snapshot(room.world));
         if (room.world.done)break;
@@ -182,6 +185,7 @@ export function gameServer({level,html,publicOrigin:site,hostCode}) {
       if(!player)return;
       const client=room.clients.get(player.id);
       if(client?.socket!==socket)return;
+      stopCar(room.world,player);
       if(code===1006 && client.resumeKey) {
         client.holdUntil=performance.now()+REJOIN_GRACE_MS;
         player.away=true;

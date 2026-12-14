@@ -6,7 +6,7 @@ import WebSocket from 'ws';
 import ground from './.build/ground.json' with {type:'json'};
 import {gameServer} from './rooms.mjs';
 import {levelFrom, addPlayer, emptyInput, move, createWorld, elevation, target, tick, STEP, PROTOCOL,
-  doorAt, restart, VERSUS_GOAL, flying, BIRD_FLIGHT, RUN_SPEED, TARGET_COUNT, viewpoint} from './world.mjs';
+  doorAt, restart, snapshot, VERSUS_GOAL, flying, BIRD_FLIGHT, RUN_SPEED, TARGET_COUNT, viewpoint} from './world.mjs';
 import {pigeonPose} from './motion.mjs';
 
 const level=levelFrom(ground);
@@ -89,6 +89,94 @@ test('a continuous street lap reaches every corner and returns without a telepor
   assert.ok(fastest>RUN_SPEED*1.35 && highest>1.2);
   for(let j=0;j<4/STEP;j++)move(level,p,emptyInput(),STEP);
   assert.equal(p.rush,0);
+});
+
+// AC: The street cars can be entered, driven and left in place for another player.
+// Behavior: Enter each car → accelerate and turn → brake, reverse, get out and restart.
+// @category: core-functionality
+// @dependency: exported geometry, shared simulation
+// @complexity: high
+// ROI: 10
+test('street cars move independently of their parking spaces and reset between rounds',()=>{
+  const w=createWorld(level,'explore'),p=addPlayer(w,'a','Earl');
+  const i=emptyInput(),inputs=new Map([[p.id,i]]);
+  const drive=(frames,held)=>{Object.assign(i,held);for(let j=0;j<frames;j++)tick(w,inputs);};
+  const parking=structuredClone(snapshot(w).cars);
+  assert.equal(parking?.length,8,'Every parked car should be playable');
+  for (const [index,{x,y,yaw}] of parking.entries()) {
+    Object.assign(p,{x:x+1.57*Math.cos(yaw),y:y-1.57*Math.sin(yaw),z:0});
+    drive(1,{use:true});
+    assert.equal(p.car,index);
+    assert.ok(viewpoint(w.level,p).dist>3,'The camera must clear the roof');
+    drive(28,{forward:1});
+    assert.ok(Math.hypot(p.x-x,p.y-y)>.5,`Car ${index} is stuck at its spawn`);
+    drive(1,{use:true});
+    assert.equal(p.car,-1);
+    restart(w);
+  }
+  const car=parking.findIndex(c=>c.y<-35 && c.x>0 && c.x<8);
+  const {x,y,yaw}=parking[car];
+  Object.assign(p,{x,y:y+1.6,z:0});
+  drive(1,{use:true});
+  drive(72,{forward:1});
+  drive(10,{right:.65});
+  const moving=snapshot(w).cars[car];
+  assert.ok(moving.speed>RUN_SPEED && moving.yaw>yaw+.03 && moving.x>x+5);
+  assert.equal(p.x,moving.x);
+  drive(35,{right:0,brake:true});
+  const stopped=p.x;
+  assert.equal(w.cars[car].speed,0);
+  drive(30,{brake:false,forward:-1});
+  assert.ok(p.x<stopped-.55 && w.cars[car].speed<0);
+  drive(1,{use:true});
+  const parked=w.cars[car];
+  assert.ok(p.grounded && Math.hypot(p.x-parked.x,p.y-parked.y)>1.3);
+  assert.equal(parked.speed,0);
+  Object.assign(p,{x,y:y+1.7,z:0});
+  drive(55,{yaw:Math.PI,forward:1});
+  assert.ok(p.y<y,'The original parking spot must not leave an invisible wall');
+  const other=createWorld(level);
+  addPlayer(other,'b','Other');
+  assert.deepEqual(snapshot(other).cars,parking);
+  restart(w);
+  assert.deepEqual(snapshot(w).cars,parking);
+});
+
+// AC: A car cannot be shared, driven through obstacles or used to displace a pedestrian.
+// Behavior: Race for the same seat → drive up to another player, a car or a wall → exit on the clear side.
+// @category: edge-case
+// @dependency: shared simulation
+// @complexity: medium
+// ROI: 9
+test('driving respects occupied seats, solid scenery, parked cars and people on foot',()=>{
+  for(const obstacle of ['wall','car','player']){
+    const cars=[[0,-39,Math.PI/2]],blocks=[];
+    if(obstacle==='wall')blocks.push([7,-39,.08,4,0,2,0]);
+    if(obstacle==='car')cars.push([7,-39,Math.PI/2]);
+    const road=levelFrom({...ground,blocks,surfaces:[],cars});
+    const w=createWorld(road),p=addPlayer(w,'a','A'),q=addPlayer(w,'b','B');
+    Object.assign(p,{x:0,y:-37.4,z:0});
+    Object.assign(q,{x:0,y:-40.6,z:0});
+    const i={...emptyInput(),use:true},j={...emptyInput(),use:true};
+    const inputs=new Map([[p.id,i],[q.id,j]]);
+    tick(w,inputs);
+    assert.equal(p.car,0);
+    assert.equal(q.car,-1);
+    Object.assign(q,{x:7,y:obstacle==='player'?-39:-42,z:0});
+    Object.assign(i,{forward:1,draw:true,fire:true,focus:true});
+    for(let k=0;k<140;k++)assert.deepEqual(tick(w,inputs),[]);
+    assert.ok(p.x>2 && p.x<=(obstacle==='car'?2.7:4.85),`${obstacle} collision at ${p.x}`);
+    assert.equal(q.x,7);
+    assert.equal(p.tags,0);
+    Object.assign(q,{x:p.x,y:-37.45});
+    i.use=true;
+    tick(w,inputs);
+    assert.equal(p.car,-1);
+    assert.ok(p.y<-40.3 && p.grounded);
+    j.use=true;
+    tick(w,inputs);
+    assert.equal(q.car,0);
+  }
 });
 
 // AC: The market hurdles are solid but can be jumped.
@@ -353,6 +441,42 @@ test('a private host can resume a full online room without sharing the host code
   }
   back.ws.close(1000);
   await wait(guests[0],m=>m.host===before.players[1].id&&m.players?.length===3);
+});
+
+// AC: Friends see the same car, including late arrivals and reconnecting drivers.
+// Behavior: Drive → join mid-ride → lose connection and resume → leave normally and release the seat.
+// @category: integration
+// @dependency: rooms, WebSocket, shared simulation
+// @complexity: high
+// ROI: 10
+test('room cars stop on disconnect, reserve the seat on reconnect and release it on leave',async t=>{
+  const road=levelFrom({...ground,starts:[[0,-37.5],[0,-40.5]],cars:[[0,-39,Math.PI/2]],blocks:[],surfaces:[]});
+  const origin='https://game.example.com',server=gameServer({level:road,publicOrigin:origin});
+  t.after(()=>server.stop());
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const connect=hello=>roomPeer('127.0.0.1:'+server.address().port,origin,hello);
+  const host=await connect({type:'create'}),{room,resumeKey,id}=host.hello;
+  const send=(peer,controls)=>peer.send({type:'input',input:{...emptyInput(),...controls}});
+  send(host,{use:true});
+  await wait(host,m=>m.players?.[0].car===0);
+  send(host,{forward:1});
+  await wait(host,m=>m.cars?.[0].speed>1);
+  const guest=await connect({type:'join',room});
+  await wait(guest,m=>m.players?.[0].car===0 && m.cars[0].x>0);
+  host.ws.terminate();
+  const parked=await wait(guest,m=>m.players?.[0].away && !m.cars[0].speed);
+  send(guest,{use:true});
+  const waiting=await wait(guest,m=>m.time>parked.time+.12);
+  assert.equal(waiting.players[1].car,-1);
+  assert.equal(waiting.cars[0].x,parked.cars[0].x);
+  const resumed=await connect({type:'join',room,resumeKey});
+  assert.equal(resumed.hello.id,id);
+  await wait(resumed,m=>m.players?.[0].car===0 && !m.players[0].away);
+  resumed.ws.close(1000);
+  await wait(guest,m=>m.players?.length===1 && m.host===guest.hello.id);
+  send(guest,{use:true});
+  await wait(guest,m=>m.players?.length===1 && m.players[0].car===0);
 });
 
 // AC: Four browsers share one invite-only game, with other rooms independent.

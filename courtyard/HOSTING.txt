@@ -40,12 +40,21 @@ room expires in two minutes. Restarting the server clears all invitations.
 
 Move WASD / run Shift / jump Space / look mouse or arrows
 Draw or stow E / pulse click or F / hold right mouse or Z to focus while firing
-Invite I / copy invite C / use a mint lift Q
+Invite I / copy invite C / use a mint lift or enter and exit a car Q
 Menu P or Esc. In multiplayer, the menu does not pause other players.
 Touch: push the left pad farther to sprint. Swipe the view to look.
-Tap the viewfinder to toggle focus. Tap the gold button for one pulse
-or hold and drag it to aim and repeat
-while moving. Release anywhere to stop. The arrow button jumps.
+Tap the viewfinder to toggle focus. Tap the gold button for one pulse or
+hold and drag it to aim and repeat while moving. Release anywhere to stop.
+The arrow button jumps.
+
+Eight cars share the street loop. Follow the south path to the crossing
+for the red fastback. White cars on the radar are free. Walk up to one
+and press Q or tap Drive car. W accelerates, S reverses, A/D steer and
+Space brakes. On touch, use the pad to drive and steer, pull back to
+reverse, and hold Brake to stop. Look around with the mouse or a swipe.
+Press Q or tap Exit car to park and step out. Cars stop for pedestrians.
+Anyone in the room can take a parked car, but only one person can drive
+it at a time. Step out to light-tag. Rematches reset all parking spots.
 
 In solo and Co-op, tag any 10 of the 16 floating bots. The park has 10
 and the four streets have 6 more. Pigeons fly and land when tagged but

@@ -34,7 +34,7 @@ wind=V((.96,.34,0))
 PLAN_SCALE=1.4
 unit=PLAN_SCALE
 nav={'blocks':[], 'surfaces':[], 'bounds':[v*PLAN_SCALE for v in (-45,-36,43.5,36)],
-     'scale':PLAN_SCALE,'pigeons':[],'doors':[],'streets':[],'pads':[]}
+     'scale':PLAN_SCALE,'pigeons':[],'doors':[],'streets':[],'pads':[],'cars':[]}
 
 
 def collection(name):
@@ -61,7 +61,7 @@ suites=bpy.data.collections.new("Sky Court | Loft apartments and garden")
 sky_scene.collection.children.link(suites)
 materials={}
 leaf_maps={'shrub','tuft','foliage','jacaranda','palm'}
-metals={'aluminium','green enamel','chrome','iron'}
+metals={'aluminium','green enamel','chrome','iron','coachwork'}
 pitch={'bark':1.9,'aggregate':3.4,'brick':1.84,'lawn':3.6,'loam':3.12,
        'chalk':1.22,'lime':3.67,'kurkar':2.5,'wood':1.52}
 features=json.loads((MAPS/'relief.json').read_text())
@@ -84,7 +84,7 @@ def material(key):
     n=t.nodes
     wire=t.links.new
     bs=n.get('Principled BSDF')
-    bs.inputs['Roughness'].default_value=(.28 if key=='glazing' else .46 if key in metals else .88)
+    bs.inputs['Roughness'].default_value=(.23 if key in ('glazing','coachwork') else .46 if key in metals else .88)
     bs.inputs['Metallic'].default_value=.39 if key in metals else .18 if key=='glazing' else 0.
     bs.inputs['Specular IOR Level'].default_value=.22
     tint=n.new('ShaderNodeVertexColor')
@@ -834,20 +834,150 @@ def rubble_wall(a,b,h=.58):
                     (axes@X,Y,axes@Z))
 
 
-def car(x,y,yaw,shade):
-    with frame((x,y,0),yaw,rigid=True):
-        block(0,0,1.86,4.35,1.45)
-        box((0,0,.412),(1.79,4.31,.591),shade)
-        box((0,-.43,.778),(1.81,3.37,.29),shade)
-        box((0,.09,1.016),(1.686,2.81,.58),'415259','glazing')
-        box((0,.15,1.386),(1.62,2.61,.132),shade)
+@contextmanager
+def moving_part(owner,root,name,pivot=(0,0,0)):
+    first=len(park_meshes)
+    with part(owner,root.name+' / '+name),frame(zero,rigid=True):
+        yield
+    for ob in park_meshes[first:]:
+        ob.data.transform(Matrix.Translation(ob.location-V(pivot)))
+        ob.location=pivot
+        ob['piece']=name
+        ob.parent=root
+
+
+def coachwork(sections,color,mat='coachwork'):
+    # Cross sections run from boot to nose, counterclockwise in the X/Z plane.
+    n=len(sections[0])
+    pts=[p for section in sections for p in section]
+    faces=[]
+    for k in range(0,len(pts)-n,n):
+        for i in range(n):
+            a,b=k+i,k+(i+1)%n
+            faces.append((a,a+n,b+n,b))
+    geo(pts,faces,color,mat,soft=True)
+    geo(sections[0],[tuple(range(n))],color,mat)
+    geo(sections[-1],[tuple(reversed(range(n)))],color,mat)
+
+
+def wheel(root,side,end,spokes):
+    x,y,z=side*.81,end*1.36,.338
+    name=('front' if end>0 else 'rear')+('Right' if side>0 else 'Left')
+    with moving_part(circuit,root,name,(x,y,z)):
+        def disc(start,stop,r,color,outer=None):
+            pipe((x+start*side,y,z),(x+stop*side,y,z),r,color,sides=24,end=outer)
+        disc(-.11,.075,.338,'1B2126')
+        disc(.075,.112,.338,'272B30',.302)
+        disc(.112,.118,.302,'1C2025',.236)
+        disc(.118,.123,.232,'D8DDDF')
+        disc(.123,.125,.207,'222831')
+        disc(.125,.127,.16,'6E7375')
+        for j in range(spokes):
+            a=tau*j/spokes
+            for k in [-1,1]:
+                b=a+.128*k
+                beam((x+side*.134,y+.054*cos(a),z+.054*sin(a)),
+                     (x+side*.13,y+.217*cos(b),z+.217*sin(b)),.025,.019,'D1D7D8')
+        disc(.127,.151,.062,'C0C7CA')
+        disc(.151,.154,.034,'303741')
+
+
+def car(x,y,angle,shade,wagon=False):
+    index=len(nav['cars'])
+    home=world((x,y,.008))
+    nav['cars'].append([round(home.x,5),round(home.y,5),-angle])
+    root=bpy.data.objects.new(('Estate' if wagon else 'Fastback')+f' {index+1:02}',None)
+    circuit.objects.link(root)
+    root.location=home
+    root.rotation_euler.z=angle
+    root.empty_display_size=.1
+    root['carIndex']=index
+    park_meshes.append(root)
+    trim='202730'
+    alloy='C1CCCE'
+    roof=1.544 if wagon else 1.436
+    rear=-1.91 if wagon else -1.53
+    pillar=-1.53 if wagon else -.815
+    with moving_part(circuit,root,'body'):
+        sections=[]
+        stations=[-2.18,-2.13,-2.01,-1.789,-.94,-.48,.12,.6,.94,1.789,1.99,2.135,2.18]
+        for end in [-1,1]:
+            stations.extend(end*1.36+.389*cos(j*pi/14) for j in range(15))
+        for t in sorted(stations):
+            arch=abs(abs(t)-1.36)
+            low=.338+sqrt(max(0,.389**2-arch**2)) if arch<.39 else .185
+            corner=max(0,(abs(t)-1.79)/.39)
+            w=.917+.017*cos(t*4.55)-.155*corner**4
+            high=.947-.031*t-.101*corner**2
+            section=[(.918,low),(.981,low+.023),(1,max(.665,low+.039)),(.994,high-.099),
+                     (.944,high-.036),(.753,high-.008),(0,high)]
+            arc=[(w*k,t,h) for k,h in section]
+            sections.append(arc+[(-a,b,c) for a,b,c in arc[-2::-1]])
+        coachwork(sections,shade)
+        top=[]
+        for t,h,w in [(pillar-.075,roof-.082,.663),(pillar,roof-.035,.702),
+                      ((pillar+.37)/2,roof,.719),(.365,roof-.028,.685),(.49,roof-.085,.653)]:
+            top.append([(-w,t,h-.065),(w,t,h-.065),(w-.012,t,h-.023),(.57,t,h),
+                        (0,t,h+.012),(-.57,t,h),(.012-w,t,h-.023)])
+        coachwork(top,shade)
         for s in [-1,1]:
-            for t in [-1,1]:
-                pipe((s*.747,t*1.4,.326),(s*.926,t*1.4,.326),.328,'2D3232','iron',14)
-                pipe((s*.927,t*1.4,.326),(s*.936,t*1.4,.326),.225,'9E9C92','aluminium',12)
-                box((s*.61,t*2.171,.623),(.421,.04,.184),'EFEAC5' if t<0 else 'C44839')
-                beam((s*.811,t*1.030,1.411),(s*.84,t*1.43,.709),.078,.078,shade)
-            box((s*.848,.16,1.1),(.062,.09,.59),shade)
+            for end in [-1,1]:
+                arch=[(.931*s,1.36*end+.389*cos(a*pi/14),.338+.389*sin(a*pi/14)) for a in range(15)]
+                for a,b in zip(arch,arch[1:]):beam(a,b,.031,.028,trim if wagon else vary(shade,.68))
+                pipe((.685*s,end*1.36,.338),(.785*s,end*1.36,.338),.378,trim,sides=20)
+            box((s*.89,0,.21),(.069,1.97,.112),trim)
+            box((s*.93,0,.254),(.014,1.94,.026),alloy)
+            beam((s*.816,1.17,.887),(s*.674,.41,roof-.066),.053,.061,shade,'coachwork')
+            beam((s*.816,rear,.947),(s*.687,pillar,roof-.067),.093,.083,shade,'coachwork')
+            beam((s*.859,-.14,.898),(s*.722,-.215,roof-.064),.073,.096,trim)
+            beam((s*.862,rear,.958),(s*.863,1.163,.878),.038,.026,alloy)
+            if wagon:
+                beam((s*.841,-1.115,.941),(s*.722,-1.152,roof-.056),.07,.057,trim)
+                beam((s*.55,-1.45,roof+.031),(s*.55,.244,roof+.03),.057,.052,alloy)
+            for t in [-.87,.026]:
+                box((.935*s,t,.796),(.035,.201,.038),trim)
+                box((.957*s,t,.805),(.026,.173,.028),alloy)
+            for t in [-.923,-.14,.904]:
+                beam((s*.909,t,.282),(s*.932,t,.693),.012,.012,vary(shade,.42))
+                beam((s*.932,t,.693),(s*.868,t,.908),.012,.012,vary(shade,.42))
+            beam((s*.833,.844,.93),(s*1.01,.808,1.023),.052,.043,trim)
+            oval((s*1.014,.823,1.032),(.136,.105,.074),shade,'coachwork')
+            oval((s*1.014,.746,1.032),(.105,.031,.051),'698494')
+            beam((s*.608,1.171,.902),(s*.504,1.81,.883),.014,.012,vary(shade,.72))
+            # Swept lamps, sill reflectors and lower air inlets.
+            for t,color in [(1,'E9F9FF'),(-1,'AC1723')]:
+                beam((s*.422,t*2.192,.676),(s*.735,t*2.177,.703),.047,.143,trim)
+                beam((s*.454,t*2.216,.69),(s*.742,t*2.201,.71),.022,.065,color)
+                beam((s*.742,t*2.182,.707),(s*.887,t*2.02,.735),.046,.077,color)
+                box((s*.785,t*2.146,.668),(.059,.051,.047),'F69D32')
+            box((s*.647,2.17,.391),(.198,.059,.126),trim)
+            box((s*.647,2.207,.38),(.147,.022,.024),'F2EFD1')
+            box((s*.64,-2.182,.309),(.17,.033,.042),'C52B27')
+        box((0,2.184,.564),(.828,.049,.302),trim)
+        for j in range(4):
+            box((0,2.21,.465+j*.069),(.773,.019,.015),'808F94')
+        box((0,2.18,.284),(1.49,.064,.061),trim)
+        box((0,-2.183,.239),(1.46,.069,.131),trim)
+        box((0,-2.137,.911),(1.36,.105,.027),vary(shade,.84))
+        for t in [-1,1]:
+            box((0,t*2.214,.51),(.47,.018,.112),'F3BC36')
+            box((-.211,t*2.226,.51),(.038,.01,.101),'387DAD')
+            for j in range(7):
+                box((j*.048-.117,t*2.226,.51),(.024,.009,.057),trim)
+            oval((0,t*2.218,.73),(.061,.017,.032),alloy,n=8,levels=4)
+    with moving_part(circuit,root,'glass'):
+        cabin=[]
+        for t,w,h in [(rear,.81,.987),(pillar-.055,.696,roof-.086),(pillar,.696,roof-.05),
+                      (-.186,.708,roof-.034),(.403,.683,roof-.066),(1.176,.803,.917)]:
+            cabin.append([(-.846,t,.864-.029*t),(.846,t,.864-.029*t),(w,t,h-.016),
+                          (.56,t,h),(0,t,h+.013),(-.56,t,h),(-w,t,h-.016)])
+        coachwork(cabin,'283F4C','glazing')
+    with moving_part(circuit,root,'tail'):
+        for s in [-1,1]:
+            beam((s*.366,-2.213,.752),(s*.735,-2.207,.771),.028,.028,'F53937')
+        box((0,rear-.018,1.003),(.413,.038,.023),'F53937')
+    for side in [-1,1]:
+        for end in [-1,1]:wheel(root,side,end,6 if wagon else 5)
 
 
 def streets():
@@ -985,7 +1115,7 @@ def citrus_stand(x,y,tint):
 
 
 def city_bus():
-    with frame((39.89,-14.36,0),rigid=True):
+    with frame((40.14,-14.36,0),rigid=True):
         block(0,0,2.57,10.36,3.06)
         box((0,0,1.647),(2.52,10.31,2.74),'EEEBD3')
         box((0,0,1.98),(2.56,10.35,1.267),'284252','glazing')
@@ -1043,12 +1173,11 @@ def street_circuit():
     apartment('West grove',(-46,5),pi/2,23,8,4,0,far=True)
     apartment('West corner',(-46,28),pi/2,14,8,3,0,far=True)
     apartment('East corner',(45,-19),-pi/2,20,9,4,0,far=True)
-    with part(circuit,'Parked cars'):
-        for x,y,angle,color in [(-12.16,25.88,-pi/2,'476F82'),(28.88,25.86,pi/2,'F9EEE1'),
-                                 (-28.51,-25.97,pi/2,'598579'),(17.7,-25.84,pi/2,'BA5243'),
-                                 (-41.04,3.29,0,'B8C2C4'),(-41.04,7.62,0,'F4F5F3'),
-                                 (35.93,15,0,'716E76'),(35.93,19,0,'D2A753')]:
-            car(x,y,angle,color)
+    for args in [(-12.16,25.88,-pi/2,'235987'),(28.88,25.86,pi/2,'F2EBDA',True),
+                 (-28.51,-25.97,pi/2,'247266',True),(2.7,-25.89,-pi/2,'C93127'),
+                 (-41.04,3.29,pi,'ADB9C2'),(-41.04,7.62,0,'E6E8EC',True),
+                 (35.93,15,pi,'514865',True),(35.93,19,0,'E39C24')]:
+        car(*args)
     with part(circuit,'Line 11 / painted bus and stop'):
         city_bus()
     with part(circuit,'Skate banks / three raised shortcuts'):
@@ -1056,9 +1185,10 @@ def street_circuit():
         skate_bank(-15,-28,pi/2)
         skate_bank(-39,17.67,0)
     with part(circuit,'Slalom / hop or weave'):
-        for x,y,a in [(-25,29.32,pi/2),(-20,26.63,pi/2),(4,29.36,pi/2),(8,26.58,pi/2),
-                      (-4,-26.61,pi/2),(-31.3,-29.48,pi/2),(-40.34,-7.46,0),(-37.64,-1.12,0),
-                      (36.59,2.83,0),(39.48,6.68,0),(36.61,-18.61,0)]:
+        # Keep a car-width lane through the middle, including alongside the bus.
+        for x,y,a in [(-25,30.14,pi/2),(-20,25.86,pi/2),(4,30.14,pi/2),(8,25.86,pi/2),
+                      (-4,-25.86,pi/2),(-31.3,-30.14,pi/2),(-41.14,-7.46,0),(-36.86,-1.12,0),
+                      (35.86,2.83,0),(40.14,6.68,0),(35.86,-18.61,0)]:
             hurdle(x,y,a)
     with part(circuit,'Orange market / fruit stands and pennants'):
         colors=['D95532','229782','E9AA33']
@@ -1153,23 +1283,13 @@ def pigeon(x,y,a):
     root.rotation_euler.z=a
     park_meshes.append(root)
 
-    @contextmanager
-    def body_part(name,pivot):
-        with part(life,root.name+' / '+name),frame((0,0,0),rigid=True):
-            yield
-        ob=park_meshes[-1]
-        ob.data.transform(Matrix.Translation(ob.location-V(pivot)))
-        ob.location=pivot
-        ob['piece']=name
-        ob.parent=root
-
-    with body_part('body',(0,0,.14)):
+    with moving_part(life,root,'body',(0,0,.14)):
         plumage=choice(['7A8693','838584','586071','606D7B'])
         oval((0,.026,.133),(.073,.13,.078),plumage,'paint',12,7)
         oval((0,-.045,.174),(.052,.063,.072),'335D57','paint',10,6)
         for j in range(-2,3):
             beam((j*.01,.091,.15),(j*.019,.232-.003*j*j,.11),.026,.016,'3A4457')
-    with body_part('head',(0,-.042,.172)):
+    with moving_part(life,root,'head',(0,-.042,.172)):
         oval((0,-.059,.214),(.045,.048,.056),'504765','paint',10,6)
         oval((0,-.078,.242),(.044,.051,.045),'435262','paint',12,8)
         pipe((0,-.102,.243),(0,-.156,.224),.015,'37333E',sides=7,end=.003)
@@ -1177,13 +1297,13 @@ def pigeon(x,y,a):
         for s in (-1,1):
             oval((s*.04,-.091,.25),(.005,.01,.01),'F5B143',n=8,levels=5)
             oval((s*.045,-.093,.251),(.004,.006,.006),'111522',n=6,levels=4)
-    with body_part('feet',(0,0,.086)):
+    with moving_part(life,root,'feet',(0,0,.086)):
         for s in (-1,1):
             pipe((s*.027,0,.01),(s*.027,.014,.088),.006,'B3514D',sides=5)
             for j in (-1,0,1):
                 pipe((s*.027,0,.011),(s*.027+j*.013,-.031,.006),.004,'CE6A57',sides=5)
     for s in [-1,1]:
-        with body_part('left' if s>0 else 'right',(.049*s,-.026,.174)):
+        with moving_part(life,root,'left' if s>0 else 'right',(.049*s,-.026,.174)):
             oval((.129*s,.003,.163),(.109,.072,.034),'97A5B7',n=11,levels=5)
             for j in range(8):
                 end=(s*(.37-j*.024+.012*sin(.76*j)),.003+j*.024,.146-.002*j)
@@ -1662,6 +1782,7 @@ views={
     'market':('12  |  Citrus market',(19.62,27.16,1.94),(11.98,33.93,1.37),24),
     'skate':('13  |  Skate lane',(6.15,-29.36,2.81),(19.88,-27.41,1.5),25),
     'loop':('14  |  Street loop',(-.75,-.86,152),(-.75,0,0),35),
+    'drive':('15  |  Skate lane fastback',(6.76,-29.26,1.59),(2.74,-25.89,.741),49),
 }
 
 

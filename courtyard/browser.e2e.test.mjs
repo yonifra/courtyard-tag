@@ -78,6 +78,25 @@ class Park {
     assert.equal(await this.page.getByRole('listitem').count(),4);
     assert.equal(this.state.players.length,4);
   }
+  async approachCar() {
+    const player=()=>this.state.players.find(p=>p.id===this.id);
+    const face=angle=>this.turn(Math.round((angle-player().yaw)/.00268),0);
+    const keys=this.page.keyboard;
+    await face(3.92);
+    await keys.down('w');
+    await this.reached(()=>player().x<2.38);
+    await keys.up('w');
+    await this.reached(()=>player().speed<.03);
+    await face(Math.PI);
+    await keys.down('Shift');
+    await keys.down('w');
+    await this.reached(()=>player().y<-34.5);
+    await keys.up('w');
+    await keys.up('Shift');
+    const drive=this.page.getByRole('button',{name:/Drive car/});
+    await drive.waitFor({timeout:5000});
+    return drive;
+  }
   async resize(w,h) {
     await this.page.setViewportSize({width:w,height:h});
     await this.page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))));
@@ -264,6 +283,21 @@ test('the unzipped private host synchronizes four separate Chrome players', {tim
     await Promise.all(all.map(p=>p.reached(()=>p.frames.some(e=>e.kind==='bird'&&e.player===host.id))));
     await Promise.all(all.map(p=>p.page.getByText('Pigeons 1 / 16',{exact:true}).waitFor()));
     console.log('Four browser processes received each player’s pulses and the same pigeon tag.');
+    await host.approachCar();
+    await host.page.keyboard.press('q');
+    await Promise.all(all.map(p=>p.reached(()=>p.state.players[0].car>=0)));
+    const car=host.state.players[0].car;
+    const startX=host.state.cars[car].x;
+    await host.page.keyboard.down('w');
+    await host.reached(()=>host.state.cars[car].x>startX+3);
+    await host.page.keyboard.down('Space');
+    await Promise.all(all.map(p=>p.reached(()=>p.state.cars[car].x>startX+3 && p.state.cars[car].speed===0)));
+    assert.equal(new Set(all.map(p=>p.state.cars[car].x)).size,1);
+    await host.page.keyboard.up('w');
+    await host.page.keyboard.up('Space');
+    await host.snap('drive');
+    await host.page.keyboard.press('q');
+    await Promise.all(all.map(p=>p.reached(()=>p.state.players[0].car===-1)));
     await Promise.all(all.map(p=>p.leave()));
     await host.button('Create room').click();
     await host.page.getByRole('radio',{name:/Versus/}).check();
@@ -337,6 +371,15 @@ test('mouse focus and pulse are independent, including the second held button',{
     const unzoomed=p.frames.length;
     await p.reached(()=>p.frames.length>unzoomed);
     await mouse.up({button:'left'});
+    await p.page.keyboard.down('z');
+    await p.reached(()=>p.state.players[0].focus===1);
+    const before=p.frames.length;
+    await p.page.keyboard.down('f');
+    await p.reached(()=>p.frames.length>before+1);
+    await p.page.keyboard.up('f');
+    assert.equal(p.state.players[0].focus,1);
+    await p.page.keyboard.up('z');
+    await p.reached(()=>p.state.players[0].focus===0);
     assert.deepEqual(p.errors,[]);
   } finally {await p.trace();}
 });
@@ -385,6 +428,48 @@ test('touch players steer pulses without giving up the movement pad', {timeout:1
     assert.equal(p.state.players[0].focus,1);
     await focus.tap();
     await p.reached(()=>p.state.players[0].focus===0);
+    assert.deepEqual(p.errors,[]);
+  } finally {await p.trace();}
+});
+
+// AC: Touch players can drive with the existing movement pad.
+// Behavior: Tap Drive → accelerate and steer → brake while holding the stick → exit back to walking.
+// @category: e2e
+// @dependency: full-system
+// @complexity: high
+// ROI: 9
+test('touch driving swaps pulse for a working brake and restores walking on exit',{timeout:90000},async t=>{
+  const p=await participant(t,'touch-car',{touch:true});
+  try {
+    await p.open(await startPackage(t));
+    await p.button('Create room').tap();
+    await p.join('Earl');
+    await p.button('Enter park').tap();
+    const drive=await p.approachCar();
+    await p.snap('approach');
+    await drive.tap();
+    await p.reached(()=>p.state.players[0].car>=0);
+    const index=p.state.players[0].car,car=()=>p.state.cars[index],heading=car().yaw;
+    await p.button('Brake').waitFor();
+    assert.equal(await p.button('Pulse').count(),0);
+    const session=await p.page.context().newCDPSession(p.page);
+    const dispatch=(type,...touchPoints)=>session.send('Input.dispatchTouchEvent',{type,touchPoints});
+    const stick=await p.page.locator('#pad').boundingBox(),brake=await p.button('Brake').boundingBox();
+    const left={id:1,x:stick.x+stick.width/2+8,y:stick.y+10};
+    await dispatch('touchStart',left);
+    await p.reached(()=>car().speed>5 && car().yaw>heading+.02);
+    await dispatch('touchStart',left,{id:2,x:brake.x+brake.width/2,y:brake.y+brake.height/2});
+    await p.reached(()=>car().speed===0);
+    await dispatch('touchEnd');
+    assert.equal(p.frames.length,0);
+    await p.snap('touch-driving');
+    await p.resize(320,656);
+    await p.snap('touch-driving-portrait');
+    await p.button('Exit car').tap();
+    await p.reached(()=>p.state.players[0].car===-1);
+    await p.button('Jump').waitFor();
+    await p.button('Pulse').tap();
+    await p.reached(()=>p.frames.length>0);
     assert.deepEqual(p.errors,[]);
   } finally {await p.trace();}
 });

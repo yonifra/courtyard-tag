@@ -1,5 +1,5 @@
 // Coordinates are shared with Blender: x/y on the ground, z above it. Angles in radians.
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
 export const CAPACITY = 4;
 export const REJOIN_GRACE_MS = 20000;
 export const STEP = 1 / 60;
@@ -56,6 +56,8 @@ export function levelFrom(data) {
     level.sides=polygon(data.lawn);
     level.plaza=polygon(data.plaza);
     level.mound=data.mound;
+    level.streets=data.streets.map(orient);
+    level.parking=data.cars;
     level.pigeons=data.pigeons.map(([x,y,z,angle],id)=>({id,x,y,z,yaw:Math.PI-angle}));
     level.court=levelFrom(data.court);
   }
@@ -83,31 +85,28 @@ export function elevation(level,x,y) {
   return height;
 }
 
+function overlapsCircle(o,x,y,r) {
+  const dx=x-o.x,dy=y-o.y;
+  if(abs(dx)>o.span+r || abs(dy)>o.span+r)return false;
+  if(!o.d)return dx*dx+dy*dy < (o.w+r)**2;
+  const a=max(0,abs(dx*o.c+dy*o.s)-o.w);
+  const b=max(0,abs(dy*o.c-dx*o.s)-o.d);
+  return a*a+b*b<r*r;
+}
+
 function obstructed(level,x,y,z,r,up) {
-  for (const o of level.blocks) {
-    if (z>o.top || z+up<o.bottom) continue;
-    const dx=x-o.x,dy=y-o.y;
-    if (abs(dx)>o.span+r || abs(dy)>o.span+r) continue;
-    if (!o.d) {
-      if (dx*dx+dy*dy < (o.w+r)**2) return true;
-    } else {
-      const a=max(0,abs(dx*o.c+dy*o.s)-o.w);
-      const b=max(0,abs(dy*o.c-dx*o.s)-o.d);
-      if (a*a+b*b<r*r) return true;
-    }
-  }
-  return false;
+  return level.blocks.some(o=>z<=o.top && z+up>=o.bottom && overlapsCircle(o,x,y,r));
 }
 
 export function emptyInput(yaw=.98,pitch=-.057) {
-  return {forward:0,right:0,yaw,pitch,run:false,jump:false,draw:false,focus:false,fire:false,tap:false,use:false,touch:false};
+  return {forward:0,right:0,yaw,pitch,run:false,jump:false,draw:false,focus:false,fire:false,tap:false,use:false,brake:false,touch:false};
 }
 
 export function validInput(data) {
   return !!data && typeof data==='object' && !Array.isArray(data)
     && ['forward','right','yaw','pitch'].every(k=>Number.isFinite(data[k]))
     && abs(data.forward)<=1 && abs(data.right)<=1 && abs(data.yaw)<1e5 && abs(data.pitch)<=1.31
-    && ['run','jump','draw','focus','fire','tap','use','touch'].every(k=>typeof data[k]==='boolean');
+    && ['run','jump','draw','focus','fire','tap','use','brake','touch'].every(k=>typeof data[k]==='boolean');
 }
 
 export function drawProgress(p,input,dt,cooldown=p.cooldown) {
@@ -118,7 +117,7 @@ export function drawProgress(p,input,dt,cooldown=p.cooldown) {
 }
 
 function position(zone,x,y,z,yaw,pitch) {
-  return {zone,x,y,z,viewZ:z,vx:0,vy:0,vz:0,grounded:true,yaw,pitch,heading:yaw,turn:0,
+  return {zone,x,y,z,viewZ:z,vx:0,vy:0,vz:0,grounded:true,yaw,pitch,heading:yaw,turn:0,car:-1,
     stride:0,stepX:0,stepY:0,speed:0,draw:0,focus:0,cooldown:0,land:0,air:0,rush:0,onPad:false};
 }
 
@@ -132,7 +131,7 @@ function player(world,id,name,slot) {
 }
 
 export function doorAt(level,p) {
-  if (!p.grounded)return -1;
+  if (!p.grounded||p.car>=0)return -1;
   return areaFor(level,p).doors.findIndex(([x,y,z])=>abs(z-p.z)<.28&&hypot(x-p.x,y-p.y)<1.65);
 }
 
@@ -230,9 +229,10 @@ export function move(level,p,input,dt) {
 }
 
 // Distance to the first piece of solid scenery along a view or light ray.
-export function trace(level,o,d,length,margin=.035) {
+export function trace(level,o,d,length,margin=.035,ignore=null) {
   let limit=length;
   for (const b of level.blocks) {
+    if(b===ignore)continue;
     const x=o[0]-b.x,y=o[1]-b.y;
     if (abs(x)>b.span+margin+limit || abs(y)>b.span+margin+limit) continue;
     let enter=0,exit=limit;
@@ -277,12 +277,13 @@ export function viewpoint(level,p) {
   const s=sin(p.yaw),c=cos(p.yaw),vert=sin(p.pitch);
   const dir=[s*cos(p.pitch),c*cos(p.pitch),vert];
   const lift=ease(p.draw),zoom=ease(p.focus)*lift;
-  const side=.61+.12*lift+.046*zoom;
-  const range=(p.zone==='sky'?3.49-.38*lift:4.35-.64*lift)-1.43*zoom;
-  const focus=[p.x,p.y,p.viewZ+1.8-.06*lift];
+  const driving=p.car>=0;
+  const side=driving?0:.61+.12*lift+.046*zoom;
+  const range=driving?6.65+.049*p.speed:(p.zone==='sky'?3.49-.38*lift:4.35-.64*lift)-1.43*zoom;
+  const focus=[p.x,p.y,p.viewZ+(driving?1.65:1.8-.06*lift)];
   const arm=[-dir[0]*range+c*side,-dir[1]*range-s*side,-dir[2]*range];
   const len=hypot(...arm);
-  const dist=max(.12,trace(level,focus,arm.map(v=>v/len),len,.136)-.032);
+  const dist=max(.12,trace(level,focus,arm.map(v=>v/len),len,.136,level.cars?.[p.car])-.032);
   const eye=focus.map((v,i)=>v+arm[i]*(dist/len));
   return {eye,dir,dist};
 }
@@ -338,8 +339,133 @@ export function target(world,p,touch=false) {
   return picked??nearby??{kind:'miss',id:null,end:eye.map((v,i)=>v+dir[i]*distance)};
 }
 
+function parkedCar([x,y,yaw]) {
+  return {...orient([x,y,.95,2.22,-yaw,1.54,0]),yaw,z:0,tilt:0,speed:0,steer:0,travel:0};
+}
+
+// Cars are also the moving collision boxes used by walking, the camera and light tags.
+export function alignCar(car) {
+  car.c=cos(car.yaw);car.s=-sin(car.yaw);
+  const slope=car.d*abs(sin(car.tilt));
+  car.bottom=car.z-slope;
+  car.top=car.z+1.54+slope;
+}
+
+function clearDoor(level,car,x,y,z) {
+  const delta=[x-car.x,y-car.y,z-car.z],length=hypot(...delta);
+  return length>.01 && trace(level,[car.x,car.y,car.z+1],delta.map(v=>v/length),length,.08,car)===length;
+}
+
+export function carAt(world,p) {
+  if(p.zone!=='park'||!p.grounded||p.car>=0)return -1;
+  let best=-1,range=Infinity;
+  for(const [id,car] of world.cars.entries()) {
+    if(abs(car.z-p.z)>.85||!overlapsCircle(car,p.x,p.y,1.45)||world.players.some(q=>q.car===id))continue;
+    const distance=hypot(p.x-car.x,p.y-car.y);
+    if(distance<range && clearDoor(world.level,car,p.x,p.y,p.z)) {
+      best=id;range=distance;
+    }
+  }
+  return best;
+}
+
+function pedestrianAt(world,x,y,except) {
+  return world.players.some(q=>q!==except && q.zone==='park' && q.car<0 && hypot(q.x-x,q.y-y)<2*radius);
+}
+
+function exitCar(world,p) {
+  const car=world.cars[p.car],level=world.level;
+  for(const [across,along] of [[-1.55,0],[1.55,0],[-1.55,-1.3],[1.55,-1.3],[0,-2.85],[0,2.85]]) {
+    const x=car.x+across*car.c-along*car.s,y=car.y+across*car.s+along*car.c;
+    const z=elevation(level,x,y);
+    if(z>car.z+.35 || obstructed(level,x,y,z+.06,radius,1.8) ||
+       pedestrianAt(world,x,y,p) || !clearDoor(level,car,x,y,z))continue;
+    Object.assign(p,position('park',x,y,z,car.yaw,-.1));
+    return true;
+  }
+  return false;
+}
+
+export function stopCar(world,p) {
+  if(p.car<0)return;
+  const car=world.cars[p.car];
+  car.speed=car.steer=p.speed=0;
+}
+
+function interact(world,p,input,events) {
+  if(p.car>=0) {
+    stopCar(world,p);
+    if(!exitCar(world,p))events.push({type:'notice',player:p.id,message:'No room to exit. Move the car first.'});
+  } else {
+    const index=carAt(world,p);
+    if(index<0)return changeArea(world,p,input);
+    const {x,y,z,yaw}=world.cars[index];
+    Object.assign(p,position('park',x,y,z,yaw,-.32),{car:index});
+  }
+  Object.assign(input,emptyInput(p.yaw,p.pitch));
+}
+
+function overlapsBox(a,b) {
+  const x=a.x-b.x,y=a.y-b.y;
+  if(abs(x)>a.span+b.span || abs(y)>a.span+b.span)return false;
+  if(!b.d)return overlapsCircle(a,b.x,b.y,b.w);
+  // Separating axes of both rectangles, including when turning past a corner.
+  const c=abs(a.c*b.c+a.s*b.s),s=abs(a.c*b.s-a.s*b.c);
+  return abs(x*a.c+y*a.s)<a.w+c*b.w+s*b.d && abs(y*a.c-x*a.s)<a.d+c*b.d+s*b.w &&
+    abs(x*b.c+y*b.s)<b.w+c*a.w+s*a.d && abs(y*b.c-x*b.s)<b.d+c*a.d+s*a.w;
+}
+
+function onRoad(streets,x,y) {
+  return streets.some(r=>abs((x-r.x)*r.c+(y-r.y)*r.s)<=r.w+r.d &&
+    abs((y-r.y)*r.c-(x-r.x)*r.s)<=r.d);
+}
+
+function canDrive(world,car,next) {
+  const level=world.level;
+  const {x,y,c,s,w,d}=next;
+  let front=0,rear=0;
+  for(const end of [-1,1]) {
+    for(const side of [-1,1]) {
+      if(!onRoad(level.streets,x+side*w*c-end*d*s,y+side*w*s+end*d*c))return false;
+    }
+    // Sample both tires on each axle to climb the banks, but not their vertical sides.
+    const ax=x-end*1.36*s,ay=y+end*1.36*c;
+    const a=elevation(level,ax+.8*c,ay+.8*s),b=elevation(level,ax-.8*c,ay-.8*s);
+    if(abs(a-b)>.34)return false;
+    if(end>0)front=(a+b)/2;else rear=(a+b)/2;
+  }
+  next.z=(front+rear)/2;
+  if(abs(next.z-car.z)>.16)return false;
+  next.tilt=atan2(front-rear,2.72);
+  alignCar(next);
+  return !level.blocks.some(o=>o!==car && next.top>=o.bottom && next.bottom<=o.top && overlapsBox(next,o))
+    && !world.players.some(q=>q.zone==='park' && q.car<0 && overlapsCircle(next,q.x,q.y,radius));
+}
+
+function drive(world,p,input,dt) {
+  const car=world.cars[p.car];
+  const goal=input.brake?0:input.forward*(input.forward<0?6:16);
+  const rate=input.brake?28:!goal?6.8:goal*car.speed<0?18:10.5;
+  car.speed+=clamp(goal-car.speed,-rate*dt,rate*dt);
+  car.steer+=(input.right-car.steer)*(1-Math.exp(-dt*10));
+  if(car.speed) {
+    const distance=car.speed*dt;
+    const yaw=car.yaw+car.steer*clamp(car.speed*.31,-2.28,2.28)*dt;
+    const next={...car,yaw,c:cos(yaw),s:-sin(yaw),travel:car.travel+distance};
+    next.x-=next.s*distance;next.y+=next.c*distance;
+    if(canDrive(world,car,next))Object.assign(car,next);
+    else car.speed=0;
+  }
+  p.x=car.x;p.y=car.y;p.z=car.z;
+  p.viewZ+=(p.z-p.viewZ)*(1-Math.exp(-dt*12));
+  p.yaw=p.heading=car.yaw;p.speed=abs(car.speed);
+}
+
 export function createWorld(level,mode='coop') {
-  return {level,mode,players:[],bots:[],flights:[],time:0,round:0,done:false,winner:null};
+  const cars=level.parking.map(parkedCar);
+  // Never append moving obstacles to the level shared by all rooms.
+  const map={...level,cars,blocks:level.blocks.concat(cars)};
+  return {level:map,mode,cars,players:[],bots:[],flights:[],time:0,round:0,done:false,winner:null};
 }
 
 export function addPlayer(world,id,name) {
@@ -352,6 +478,7 @@ export function addPlayer(world,id,name) {
 }
 
 export function restart(world) {
+  world.cars.forEach((c,i)=>Object.assign(c,parkedCar(world.level.parking[i])));
   world.bots=world.mode==='coop'?slots.map((_,id)=>({id,tagged:false})):[];
   world.flights=world.level.pigeons.map(()=>-1);
   world.time=0; world.done=false; world.winner=null;world.round++;
@@ -367,13 +494,14 @@ export function tick(world,inputs,dt=STEP) {
   for (const p of world.players) {
     const input=inputs.get(p.id);
     if (!input)continue;
-    if(input.use)changeArea(world,p,input);
-    move(areaFor(world.level,p),p,input,dt);
+    if(input.use)interact(world,p,input,events);
+    if(p.car>=0)drive(world,p,input,dt);
+    else move(areaFor(world.level,p),p,input,dt);
     input.jump=input.use=false;
   }
   for (const p of world.players) {
     const input=inputs.get(p.id);
-    if (!input||world.mode==='explore')continue;
+    if (!input||p.car>=0||world.mode==='explore')continue;
     if (!input.draw) input.tap=false;
     if (p.draw<1 || p.cooldown>0 || !(input.tap||input.fire))continue;
     input.tap=false;
@@ -399,6 +527,7 @@ export function tick(world,inputs,dt=STEP) {
   return events;
 }
 
-export function snapshot({players,bots,flights,time,done,round,mode,winner}) {
-  return {type:'state',players,bots,flights,time,done,round,mode,winner,host:players[0]?.id};
+export function snapshot({players,cars,bots,flights,time,done,round,mode,winner}) {
+  const poses=cars.map(({x,y,z,yaw,tilt,speed,steer,travel})=>({x,y,z,yaw,tilt,speed,steer,travel}));
+  return {type:'state',players,cars:poses,bots,flights,time,done,round,mode,winner,host:players[0]?.id};
 }
