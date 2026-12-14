@@ -20,6 +20,7 @@
     <symbol id="pulse" viewBox="0 0 24 24"><path d="M12 2v4m10 6h-4m-6 6v4M2 12h4"/><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2"/></symbol>
     <symbol id="walk" viewBox="0 0 24 24"><path d="m3 21 6-6 1.8-6L6 10l-2 4m6.8-5L14 13l5 1M9 15l6 1 1 5"/><circle cx="13.5" cy="4.5" r="2"/></symbol>
     <symbol id="music" viewBox="0 0 24 24"><path d="M3 10h4l5-5v14l-5-5H3Zm13-2q4 4 0 8m3-11q7 7 0 14"/></symbol>
+    <symbol id="note" viewBox="0 0 24 24"><path d="M8 18V6l13-3v13M8 10l13-3"/><ellipse cx="5" cy="18" rx="3" ry="2.6"/><ellipse cx="18" cy="16" rx="3" ry="2.6"/></symbol>
     <symbol id="lift" viewBox="0 0 24 24"><path d="M3 21V3h18v18M7 12l5-5 5 5M7 18l5-5 5 5"/></symbol>
     <symbol id="carIcon" viewBox="0 0 24 24"><path d="m3 10 2.6-6h12.8l2.6 6M2 10h20v8H2zM4 18v2m16-2v2M5 14h2m10 0h2"/></symbol>
     <symbol id="shieldIcon" viewBox="0 0 24 24"><path d="m12 2 8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5zM12 6v11"/></symbol>
@@ -114,21 +115,27 @@
     </div>
     <p class="error" id="problem" role="alert" hidden></p>
     <div id="keymap" hidden>
-      <dl>
-        <dt>Move · run · jump</dt><dd>WASD · Shift · Space</dd>
-        <dt>Look around</dt><dd>Mouse or arrows</dd>
-        <dt>Draw or stow</dt><dd>E</dd>
-        <dt>Light pulse</dt><dd>Click or F</dd>
-        <dt>Focus</dt><dd>Right click or Z</dd>
-        <dt>Drop Flux trap</dt><dd>T</dd>
-        <dt>Enter / exit car or lift</dt><dd>Q</dd>
-        <dt>Drive · steer · brake</dt><dd>W / S · A / D · Space</dd>
-        <dt id="copyHint">Invite · copy link</dt><dd id="copyKey">I · C</dd>
-        <dt>Menu</dt><dd>P or Esc</dd>
-      </dl>
-      <p id="gearHint">Walk over blue Volt-16 or orange Nova pickups to switch blasters. Green kits restore health or shields. Collect a pink diamond for a Flux trap.</p>
-      <p class="touchHint">Push the pad farther to sprint. Tap the viewfinder to toggle focus. Hold and drag the gold button to aim and pulse. Tap Drive car near a parked car, then steer with the pad. Pull back to reverse.</p>
-      <button id="audio" class="textButton" aria-pressed="true"><svg><use href="#music"/></svg><span>Sound on</span></button>
+      <div class="mix">
+        <button id="audio" class="textButton" aria-pressed="true" title="Master sound"><svg><use href="#music"/></svg><span>Sound on</span></button>
+        <button id="soundtrack" class="textButton" aria-pressed="true"><svg><use href="#note"/></svg><span id="musicLabel">Music on</span></button>
+      </div>
+      <details id="keyboard">
+        <summary>Keyboard and mouse</summary>
+        <dl>
+          <dt>Move · run · jump</dt><dd>WASD · Shift · Space</dd>
+          <dt>Look around</dt><dd>Mouse or arrows</dd>
+          <dt>Draw or stow</dt><dd>E</dd>
+          <dt>Light pulse</dt><dd>Click or F</dd>
+          <dt>Focus</dt><dd>Right click or Z</dd>
+          <dt>Drop Flux trap</dt><dd>T</dd>
+          <dt>Enter / exit car or lift</dt><dd>Q</dd>
+          <dt>Drive · steer · brake</dt><dd>W / S · A / D · Space</dd>
+          <dt id="copyHint">Invite · copy link</dt><dd id="copyKey">I · C</dd>
+          <dt>Menu</dt><dd>P or Esc</dd>
+        </dl>
+      </details>
+      <p class="touchHint">Push farther to sprint. Tap the viewfinder to focus. Hold and drag the gold button to aim and pulse. In a car, steer with the pad and pull back to reverse.</p>
+      <p id="gearHint">Walk over blue Volt-16 or orange Nova pickups to switch blasters. Green kits heal. Pink diamonds give you a Flux trap.</p>
     </div>
     <div class="bottom">
       <button id="resume" class="primary" hidden>Resume</button>

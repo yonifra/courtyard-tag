@@ -3,6 +3,7 @@ import {addPlayer, alignCar, areaFor, available, BLASTERS, CAPACITY, carAt, clam
   drawProgress, ease, emptyInput, insideCharge, ITEM_COLORS, levelFrom, MAX_HEALTH, PROTOCOL, REJOIN_GRACE_MS,
   restart, RUN_SPEED, RUSH_TIME, SHIELDS, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
 import {makeView} from './view.mjs';
+import {createMusic} from './music.mjs';
 
 const $=id=>document.getElementById(id);
 const show=(id,visible)=>{$(id).hidden=!visible;};
@@ -27,6 +28,7 @@ let rejoin,retryTimer,rejoinUntil;
 let input=emptyInput(),pending=0,lookPointer,walkPointer,padX=0,padY=0;
 let mouseFire=false,mouseFocus=false,touchFocus=false,firePointer,onlineFrame=0,tipUntil=0,hitUntil=0,noticeUntil=0;
 let roster='',inviteLink='',sound=true,audio=null,locked=false;
+let music=true,score,preparingScore=false;
 let footstep=0,previousZone='',lastRush=0,seenDone=false,finishTime=0;
 let previousCar=-1,brakePointer,orbit=0,orbitUntil=0;
 let lastCharge,damageUntil=0;
@@ -43,6 +45,32 @@ function unlockSound() {
   if (!sound || !window.AudioContext)return;
   audio??=new AudioContext();
   if (audio.state==='suspended')audio.resume();
+}
+
+function updateMusic() {
+  if(!sound||!music||mode==='menu'||dialog.open||world.done||document.hidden||audio?.state!=='running') {
+    score?.(0);
+    return;
+  }
+  if(!score) {
+    if(preparingScore)return;
+    preparingScore=true;
+    createMusic(audio).then(play=>{
+      score=play;
+      updateMusic();
+    },error=>{
+      music=false;
+      console.error('Could not render music:',error);
+      $('soundtrack').disabled=true;
+      $('soundtrack').setAttribute('aria-pressed','false');
+      text('musicLabel','Music unavailable');
+      toast('Music unavailable · Game sounds still work');
+    });
+    return;
+  }
+  const p=me();
+  const danger=world.charge || p.shields===1 || p.health<=30 || p.speed>9 || p.rush>0;
+  score(mode==='explore'?1:danger?3:2);
 }
 
 function chirp(start,end,time,volume) {
@@ -147,6 +175,8 @@ function modal(which,title,description,items) {
   for (const key of ['keymap','share','enter','offline','resume','again','problem'])show(key,items.includes(key));
   text('back',mode==='menu'?'Back':mode==='online'?'Leave room':'Main menu');
   show('copyHint',mode==='online');show('copyKey',mode==='online');
+  show('gearHint',mode!=='explore');
+  $('keyboard').open=!touch.matches&&innerHeight>=760&&mode!=='online';
   if(!dialog.open)dialog.showModal();
   if(items.includes('enter'))$('name').focus();
   else if(items.includes('resume'))$('resume').focus();
@@ -209,7 +239,7 @@ function controls() {
     mode!=='menu'&&me().car>=0?'Cross curbs, low obstacles and ramps. Reverse with S, or pull back on the pad. Use Q or Exit car to park.':
     online?'The room stays live. Use the mint lifts to travel between the park and the lofts.':
     mode==='explore'?'Follow the mint arrows out to the streets, or take a lift to the lofts.':
-    'Solo: dodge the red circle or tag the charging bot to restore a shield. Tag 10 to win. White cars mark rides, mint arrows boost speed and diamonds mark lifts.',
+    'Solo: tag 10 bots to win. Dodge the red circle or tag the charging bot to restore a shield. Mint arrows boost speed.',
     ['keymap',...(mode!=='menu'?['resume']:[]),...(online?['share']:[])]);
 }
 
@@ -561,6 +591,12 @@ $('audio').onclick=()=>{
   $('audio').querySelector('span').textContent=sound?'Sound on':'Sound off';
   if(sound)chirp(615,880,.17,.05);
 };
+$('soundtrack').onclick=()=>{
+  music=!music;
+  $('soundtrack').setAttribute('aria-pressed',String(music));
+  text('musicLabel',music?'Music on':'Music off');
+  unlockSound();
+};
 $('again').onclick=()=>{
   if(mode==='online') {
     if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'restart'}));
@@ -684,6 +720,7 @@ document.addEventListener('visibilitychange',()=>{
     if(mode==='online')neutral();
     else controls();
   }
+  updateMusic();
 });
 document.addEventListener('pointerlockchange',()=>{
   const was=locked;
@@ -1001,6 +1038,7 @@ function frame(now) {
     feedback(me(),dt);
     hud(now);
   }
+  updateMusic();
   view.draw(world,me(),dt,mode==='menu',mode==='explore');
   requestAnimationFrame(frame);
 }

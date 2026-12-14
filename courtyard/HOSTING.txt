@@ -42,6 +42,9 @@ Move WASD / run Shift / jump Space / look mouse or arrows
 Draw or stow E / pulse click or F / hold right mouse or Z to focus while firing
 Invite I / copy invite C / use a mint lift or enter and exit a car Q
 Menu P or Esc. In multiplayer, the menu does not pause other players.
+The original score starts when you enter the game and intensifies with
+low health, incoming solo pulses and speed boosts. In Controls or Pause,
+turn Music off to keep the effects, or Sound off to mute everything.
 Touch: push the left pad farther to sprint. Swipe the view to look.
 Tap the viewfinder to toggle focus. Tap the gold button for one pulse or
 hold and drag it to aim and repeat while moving. Release anywhere to stop.

@@ -237,6 +237,60 @@ test('standalone file works without a network and exposes solo and free walk', {
   } finally {await p.finish();}
 });
 
+// AC: The suspense score plays offline during a match and can be muted independently of game sounds.
+// Behavior: Start playing → pause and mute music → pulse with effects only → restore the score and leave.
+// @category: e2e
+// @dependency: full-system
+// @complexity: medium
+// ROI: 8
+test('music follows play, pause and the sound switches without a network',{timeout:90000},async t=>{
+  const p=await participant(t,'music',{offline:true,touch:true});
+  try {
+    const dev=await p.page.context().newCDPSession(p.page);
+    const outputs=new Set(),sources=new Set(),audible=new Set();
+    let effects=0;
+    dev.on('WebAudio.contextCreated',({context})=>{
+      if(context.contextType==='realtime')outputs.add(context.contextId);
+    });
+    dev.on('WebAudio.audioNodeCreated',({node})=>{
+      if(!outputs.has(node.contextId))return;
+      if(node.nodeType==='AudioBufferSource')sources.add(node.nodeId);
+      if(node.nodeType==='Oscillator')effects++;
+    });
+    dev.on('WebAudio.nodesConnected',({sourceId})=>{if(sources.has(sourceId))audible.add(sourceId);});
+    dev.on('WebAudio.nodesDisconnected',({sourceId})=>audible.delete(sourceId));
+    await dev.send('WebAudio.enable');
+    await p.open(pathToFileURL(game).href);
+    assert.equal(audible.size,0);
+    await p.button('Controls').tap();
+    assert.equal(await p.button('Music on').count(),1);
+    await p.button('Back').tap();
+    await p.button('Play solo').tap();
+    await p.reached(()=>audible.size===1);
+    await p.button('Pause').tap();
+    await p.reached(()=>audible.size===0);
+    await p.button('Music on').tap();
+    await p.button('Music off').waitFor();
+    await p.button('Resume').tap();
+    const before=effects;
+    await p.button('Pulse').tap();
+    await p.page.getByText('1 / 10',{exact:true}).waitFor();
+    assert.ok(effects>before && audible.size===0);
+    await p.button('Pause').tap();
+    await p.button('Music off').tap();
+    await p.button('Resume').tap();
+    await p.reached(()=>audible.size===1);
+    await p.button('Pause').tap();
+    await p.button('Sound on').tap();
+    await p.button('Resume').tap();
+    await p.reached(()=>audible.size===0);
+    await p.button('Pause').tap();
+    await p.button('Main menu').tap();
+    assert.deepEqual(p.requests,[]);
+    assert.deepEqual(p.errors,[]);
+  } finally {await p.finish();}
+});
+
 // AC: Solo shows warnings and shield loss, then offers another round when tagged out.
 // Behavior: Play offline and stand still → get tagged out → restart with a full shield.
 // @category: e2e

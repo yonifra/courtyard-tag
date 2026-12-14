@@ -75,6 +75,8 @@ Hide the Earl and Pulse collections for environment-only views.
 Simulation: world.mjs runs locally for solo and on the server for private
 Co-op and Versus. Only local solo runs opponent decisions and the shield
 challenge. Exploration is peaceful. Co-op bots follow the shared patrols.
+music.mjs renders an original stereo loop once with Web Audio and varies
+its level and filtering during play. No audio files or downloads are needed.
 motion.mjs solves the rig and pigeon poses in the browser.
 The two bake steps sample this motion into a 229-frame Blender performance.
 Run them once after each park rebuild on the newly generated .blend.
