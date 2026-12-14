@@ -114,7 +114,7 @@ function placePark(scene,gltf) {
     for(const [id,car] of world.cars.entries()) {
       const {root,tires,tail}=cars[id];
       root.position.set(car.x,car.z+.008,-car.y);
-      root.rotation.set(car.tilt,-car.yaw,0,'YXZ');
+      root.rotation.set(car.tilt,-car.yaw,car.bank,'YXZ');
       for(const {part,front} of tires)
         part.rotation.set(-car.travel/.338,front?-car.steer*.475:0,0,'YXZ');
       const occupied=world.players.some(p=>p.car===id);

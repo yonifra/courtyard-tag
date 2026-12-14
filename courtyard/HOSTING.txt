@@ -52,7 +52,11 @@ for the red fastback. White cars on the radar are free. Walk up to one
 and press Q or tap Drive car. W accelerates, S reverses, A/D steer and
 Space brakes. On touch, use the pad to drive and steer, pull back to
 reverse, and hold Brake to stop. Look around with the mouse or a swipe.
-Press Q or tap Exit car to park and step out. Cars stop for pedestrians.
+Press Q or tap Exit car to park and step out. Drive over curbs, low
+obstacles, paths and skate banks. Cars stop for Co-op teammates and
+shielded players. You can tag hovering bots on contact. In Versus,
+driving into an opponent on foot scores a KO, and hits on your car
+reduce your HP. Walls, trees, buses and other cars stay solid.
 Anyone in the room can take a parked car, but only one person can drive
 it at a time. Step out to light-tag. Rematches reset all parking spots.
 

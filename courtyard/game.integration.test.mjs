@@ -179,6 +179,112 @@ test('driving respects occupied seats, solid scenery, parked cars and people on 
   }
 });
 
+function streetDrive(x,y,yaw,mode='explore') {
+  const w=createWorld(levelFrom({...ground,cars:[[x,y,yaw]]}),mode);
+  const p=addPlayer(w,'driver','Earl'),input={...emptyInput(),use:true};
+  const inputs=new Map([[p.id,input]]);
+  Object.assign(p,{zone:'park',x:x+1.53*Math.cos(yaw),y:y-1.53*Math.sin(yaw),z:0});
+  tick(w,inputs);
+  assert.equal(p.car,0);
+  input.forward=1;
+  return {w,p,input,inputs,step:()=>tick(w,inputs)};
+}
+
+// AC: Cars can leave the road and ride over low obstacles on the actual map.
+// Behavior: Cross a curb, hurdle, raised bank and south path → settle smoothly and respect the outer wall.
+// @category: core-functionality
+// @dependency: exported geometry, shared simulation
+// @complexity: high
+// ROI: 10
+test('cars traverse pavement, hurdles, skate banks and park paths without an invisible road fence',()=>{
+  const curb=streetDrive(-8,-41,Math.PI);
+  for(let k=0;k<62;k++)curb.step();
+  assert.ok(curb.p.y< -45 && curb.p.z>.05 && curb.p.speed>8,'stopped before reaching the pavement');
+  for(let k=0;k<90;k++)curb.step();
+  assert.ok(curb.p.y> -48.1 && curb.p.speed===0,'crossed the outer wall');
+  for(const [x,y,yaw,frames,rise] of [[0,-36.204,-Math.PI/2,90,.5],[13,-39.2,Math.PI/2,141,1.2]]) {
+    const {p,step}=streetDrive(x,y,yaw);
+    let peak=0;
+    for(let k=0;k<frames;k++){
+      const last=p.z;
+      step();
+      peak=Math.max(p.z,peak);
+      assert.ok(Math.abs(p.z-last)<.13,'the chassis snapped up or down');
+    }
+    assert.ok(peak>rise && p.z<.1 && p.speed>10 && Math.abs(p.x-x)>10,`blocked at ${p.x}, peak ${peak}`);
+  }
+  const park=streetDrive(.7,-39,0,'coop');
+  for(let k=0;k<150;k++)park.step();
+  assert.ok(park.p.y> -13 && park.p.speed>10);
+  park.w.level.starts=[ground.starts[0],[park.p.x,park.p.y]];
+  const guest=addPlayer(park.w,'late','Guest');
+  assert.ok(Math.hypot(guest.x-park.p.x,guest.y-park.p.y)>1.3,'Guest spawned inside a car');
+});
+
+// AC: A moving car can knock out an opposing player in Versus but cannot score twice.
+// Behavior: Drive through an opponent → check the shared KO and score → verify spawn protection and a winning impact.
+// @category: integration
+// @dependency: vehicle movement, Versus, room snapshots
+// @complexity: medium
+// ROI: 10
+test('a Versus car can drive through a rival for one knockout without bypassing protection',()=>{
+  for(const scenario of ['normal','shielded','winning']) {
+    const {w,p,step}=streetDrive(0,-39.2,Math.PI/2,'versus');
+    const q=addPlayer(w,'b','Rival');
+    Object.assign(q,{zone:'park',x:7,y:-39.2,z:0,viewZ:0});
+    if(scenario==='shielded')q.shieldUntil=10;
+    if(scenario==='winning')p.tags=VERSUS_GOAL-1;
+    const events=[];
+    for(let k=0;k<95;k++)events.push(...step());
+    if(scenario==='shielded') {
+      assert.equal(q.health,100);
+      assert.equal(p.tags,0);
+      continue;
+    }
+    const state=snapshot(w);
+    assert.equal(state.players[1].health,0);
+    assert.equal(events.filter(e=>e.source==='car' && e.hit===q.id).length,1);
+    if(scenario==='winning')assert.equal(state.winner.id,p.id);
+    else assert.ok(state.cars[0].x>q.x+2 && p.tags===1);
+  }
+});
+
+// AC: Driving through a street rival also counts toward the bot objective outside Versus.
+// Behavior: Cross a hovering bot's path → earn a single tag while retaining control of the car.
+// @category: core-functionality
+// @dependency: shared simulation, exported geometry
+// @complexity: low
+// ROI: 8
+test('street bots can be tagged by car in solo and Co-op',()=>{
+  for(const mode of ['solo','coop']) {
+    const {w,p,step}=streetDrive(-5,-39.4,-Math.PI/2,mode);
+    for(let k=0;k<98;k++)step();
+    assert.ok(w.bots[15].tagged);
+    assert.equal(p.tags,1);
+    assert.ok(p.x< -17);
+  }
+});
+
+// AC: A driver is still a Versus opponent and a vacant car still provides cover.
+// Behavior: Hit an occupied car → driver is knocked out and the seat is released → parked car blocks further hits.
+// @category: core-functionality
+// @dependency: shared simulation, vehicle collision
+// @complexity: medium
+// ROI: 9
+test('a driver takes Versus damage through the visible car and leaves it parked after a KO',()=>{
+  const {w,p,input,inputs,step}=streetDrive(8,-39.2,Math.PI/2,'versus');
+  input.forward=0;
+  const q=addPlayer(w,'b','Rival');
+  Object.assign(q,{zone:'park',x:0,y:-38.47,z:0,viewZ:0});
+  inputs.set(q.id,{...emptyInput(Math.PI/2,-.07),draw:true,fire:true});
+  for(let k=0;k<80;k++)step();
+  assert.equal(q.tags,1);
+  assert.equal(p.health,0);
+  assert.equal(p.car,-1);
+  assert.equal(w.cars[0].speed,0);
+  assert.equal(target(w,q).id,null);
+});
+
 // AC: The market hurdles are solid but can be jumped.
 // Behavior: Run at a striped barrier → stop at it, or jump across and land beyond it.
 // @category: core-functionality

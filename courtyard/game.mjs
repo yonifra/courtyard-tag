@@ -205,7 +205,7 @@ function controls() {
   text('resume','Resume');
   if(online)setInvite();
   modal('controls',mode==='menu'?'Controls':online?'Room menu':'Paused',
-    mode!=='menu'&&me().car>=0?'Stay on the street loop. Reverse with S, or pull back on the pad. Use Q or Exit car to park.':
+    mode!=='menu'&&me().car>=0?'Cross curbs, low obstacles and ramps. Reverse with S, or pull back on the pad. Use Q or Exit car to park.':
     online?'The room stays live. Use the mint lifts to travel between the park and the lofts.':
     mode==='explore'?'Follow the mint arrows out to the streets, or take a lift to the lofts.':
     'Solo: dodge the red circle or tag the charging bot to restore a shield. Tag 10 to win. White cars mark rides, mint arrows boost speed and diamonds mark lifts.',
@@ -314,7 +314,7 @@ function sendControls() {
 
 function networkCars(poses,k) {
   world.cars.forEach((car,i)=>{
-    for(const key of ['x','y','z','yaw','tilt','speed','steer','travel'])
+    for(const key of ['x','y','z','yaw','tilt','bank','speed','steer','travel'])
       car[key]+=(poses[i][key]-car[key])*k;
     alignCar(car);
   });
@@ -418,7 +418,7 @@ function openRoom(hello,attempt=0) {
       if(attempt) {attempt=0;toast('Reconnected');}
     } else if(msg.type==='pulse') {
       pulse(msg);
-    } else if(msg.type==='damage') {
+    } else if(msg.type==='damage'||msg.type==='botTag') {
       damageFeedback(msg);
     } else if (msg.type==='error') {
       errorRoom(msg.message,msg.code);
@@ -486,14 +486,22 @@ function pulse(e) {
 function damageFeedback(e) {
   if(e.round!==world.round||e.zone!==me().zone)return;
   const from=world.players.find(p=>p.id===e.player),to=world.players.find(p=>p.id===e.hit);
-  if(!from||!to)return;
+  if(!from)return;
+  if(e.type==='botTag') {
+    view.knockout(e);
+    chirp(710,1190,.18,.041);
+    toast(e.player===id?'Bot tagged · +1':`${from.name} tagged a bot`);
+    return;
+  }
+  if(!to)return;
+  const source=e.source==='car'?'Car KO':'KO';
   if(e.hit===id) {
     damageUntil=performance.now()+280;
     chirp(215,72,.235,.07);
-    toast(e.health?`${from.name} · −${e.amount} HP`:`Knocked out by ${from.name}`);
+    toast(e.health?`${from.name} · −${e.amount} HP`:`${source} by ${from.name}`);
   } else if(e.player===id) {
     hitUntil=performance.now()+195;
-    toast(e.health?`${to.name} · ${e.health} HP`:`KO · ${to.name}  +1`);
+    toast(e.health?`${to.name} · ${e.health} HP`:`${source} · ${to.name}  +1`);
     if(!e.health)chirp(540,1370,.38,.064);
   }
   if(!e.health)view.knockout(e);
@@ -946,6 +954,7 @@ function frame(now) {
         for(const e of tick(world,inputs)) {
           if(e.type==='notice')toast(e.message);
           else if(e.type==='rival')rivalPulse(e);
+          else if(e.type==='botTag')damageFeedback(e);
           else pulse(e);
         }
         pending-=STEP;
