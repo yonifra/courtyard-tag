@@ -30,7 +30,7 @@ and build with
   npm run build && node .build/online/vercel/web.mjs
 Publish only .build/online/vercel/public. Never serve the source tree,
 .build itself, or the entire ZIP. Railway uses the matching railway/
-package, not the Vercel output. Versus health and respawns require protocol 5
+package, not the Vercel output. The BX and ammo update requires protocol 6
 on both sides; update the server and client together between games.
 
 Asset rebuild (from this directory, Blender 5.3, Python with Pillow, NumPy,

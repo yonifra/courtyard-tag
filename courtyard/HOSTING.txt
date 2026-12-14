@@ -51,8 +51,10 @@ hold and drag it to aim and repeat while moving. Release anywhere to stop.
 The arrow button jumps.
 
 Walk over a floating pickup to collect it. Each spot refills after 12
-seconds for the whole room. Blue Volt-16 gives fast light pulses, and
-orange Nova delivers slower, stronger pulses. Green kits restore up to
+seconds for the whole room. Each shot costs one round, including misses.
+Pulse starts with 24, the blue Volt-16 with 36 and orange Nova with 12.
+Yellow cases (three yellow bars on the radar) refill the current blaster.
+Picking up another blaster gives you a fresh supply. Green kits restore up to
 50 HP in Versus or one shield cell in solo. They stay put at full health.
 Pink diamonds give a Flux trap. Press T or tap Trap to drop a glowing
 pad. It affects one opponent or bot and expires after 20 seconds. Only

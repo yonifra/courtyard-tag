@@ -383,7 +383,7 @@ function applyState(msg,joining) {
         }
         return {...p};
       }
-      for (const k of ['name','tags','slot','grounded','shieldUntil','travelUntil','away','rush','health','blaster','hasTrap'])prior[k]=p[k];
+      for (const k of ['name','tags','slot','grounded','shieldUntil','travelUntil','away','rush','health','blaster','ammo','hasTrap'])prior[k]=p[k];
       return prior;
     });
     for (const b of msg.bots)world.bots[b.id].tagged=b.tagged;
@@ -503,6 +503,7 @@ function gameEvent(e) {
     if(e.player!==id)return;
     chirp(480,1100,.23,.059);
     if(e.kind==='health')toast(mode==='solo'?'Shield +1':'Health restored');
+    else if(e.kind==='ammo')toast('Ammo refilled');
     else if(e.kind==='trap')toast(touch.matches?'Flux ready · Tap Trap':'Flux ready · T to drop');
     else toast(e.kind==='volt'?'Volt-16 · Rapid pulses':'Nova · Heavy pulses');
   } else if(e.type==='botTag'||e.type==='damage')damageFeedback(e);
@@ -648,6 +649,7 @@ actionButton('focus',()=>{
 
 function trigger() {
   if(!active()||mode==='explore'||me().car>=0)return;
+  if(!me().ammo)return toast('Empty · Find a yellow case or another blaster');
   input.draw=true;input.tap=true;
   input.touch=!!firePointer||touch.matches;
   input.fire=!!firePointer||mouseFire||keys.has('KeyF');
@@ -884,6 +886,8 @@ function drawRadar(p) {
     radar.fillStyle=ITEM_COLORS[item.kind];
     if(item.kind==='health') {
       radar.fillRect(x-5,y-1.6,10,3.2);radar.fillRect(x-1.6,y-5,3.2,10);
+    } else if(item.kind==='ammo') {
+      for(const dx of [-4,0,4])radar.fillRect(x+dx-1,y-4,2.5,8);
     } else {
       radar.save();radar.translate(x,y);radar.rotate(Math.PI/4);radar.fillRect(-3,-3,6,6);radar.restore();
     }
@@ -934,6 +938,16 @@ function hud(now) {
   const sceneName=sky?'Sky Court':'Kfar Saba';
   shieldHud(p,now);
   show('health',versus);
+  show('ammo',mode!=='explore'&&!driving&&!p.respawnAt);
+  const capacity=BLASTERS[p.blaster].capacity;
+  if($('ammo').getAttribute('aria-valuenow')!==String(p.ammo) || $('ammo').getAttribute('aria-valuemax')!==String(capacity)) {
+    $('ammo').setAttribute('aria-valuenow',p.ammo);
+    $('ammo').setAttribute('aria-valuemax',capacity);
+    $('ammo').classList.toggle('low',p.ammo<=capacity/4);
+    $('fire').classList.toggle('empty',!p.ammo);
+    text('supply',`${p.ammo}/${capacity}`);
+    if(!p.ammo&&!p.respawnAt)toast('Empty · Find a yellow case or another blaster');
+  }
   if(versus && $('health').getAttribute('aria-valuenow')!==String(p.health)) {
     text('hp',String(p.health));
     $('health').setAttribute('aria-valuenow',p.health);

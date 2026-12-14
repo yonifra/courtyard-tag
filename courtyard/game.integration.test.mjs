@@ -334,6 +334,50 @@ test('blaster pickups are exclusive, respawn and give distinct results in Versus
   assert.ok(hits[0].count>hits[1].count && hits[0].damage<hits[1].damage);
 });
 
+// AC: Every blaster runs dry. Only a pickup or a fresh life restores ammo.
+// Behavior: Hold fire and miss → run out → wait, stow, re-equip → collect ammo or switch blasters.
+// @category: core-functionality
+// @dependency: shared simulation, pickups
+// @complexity: medium
+// ROI: 10
+test('ammo limits hits and misses, never regenerates and refills from shared pickups',()=>{
+  for(const kind of ['pulse','volt','nova']){
+    const w=createWorld(level),p=addPlayer(w,'p','Earl'),q=addPlayer(w,'q','Other');
+    const i=emptyInput(0,.9),j=emptyInput(),inputs=new Map([[p.id,i],[q.id,j]]);
+    const step=()=>tick(w,inputs);
+    if(kind!=='pulse') {standOnItem(w,p,kind);step();}
+    const full=p.ammo;
+    assert.ok(Number.isInteger(full)&&full>0,'Expected a finite starting supply');
+    Object.assign(p,{x:0,y:-39,z:0});
+    Object.assign(i,{draw:true,fire:true});
+    let count=0;
+    for(let k=0;k<12/STEP;k++)count+=step().filter(e=>e.type==='pulse').length;
+    assert.equal(count,full);
+    assert.equal(p.ammo,0);
+    i.draw=i.fire=false;
+    for(let k=0;k<4/STEP;k++)step();
+    i.draw=i.tap=true;
+    for(let k=0;k<20;k++)assert.ok(!step().some(e=>e.type==='pulse'));
+    assert.equal(p.ammo,0);
+    const id=standOnItem(w,p,'ammo');
+    step();
+    assert.equal(snapshot(w).players[0].ammo,full);
+    assert.ok(w.itemTimes[id]>w.time);
+    q.ammo=0;standOnItem(w,q,'ammo');step();
+    assert.equal(q.ammo,0);
+    i.tap=true;
+    assert.equal(step().filter(e=>e.type==='pulse').length,1);
+    assert.equal(p.ammo,full-1);
+    p.ammo=0;
+    const replacement=kind==='nova'?'volt':'nova';
+    standOnItem(w,p,replacement,'sky');step();
+    assert.equal(p.blaster,replacement);
+    assert.ok(p.ammo>0);
+    restart(w);
+    assert.ok(p.ammo>0 && p.ammo===q.ammo && p.blaster==='pulse');
+  }
+});
+
 // AC: Health packs restore missing Versus health or a solo shield, without wasting a full-health pickup.
 // Behavior: Walk over one at full and low health → recover once → stay within the cap.
 // @category: core-functionality
@@ -822,6 +866,7 @@ test('a private host can resume a full online room without sharing the host code
   await wait(owner,m=>m.players?.length===4);
   owner.send({type:'input',input:{...emptyInput(),draw:true,tap:true}});
   const before=await wait(owner,m=>m.players?.find(p=>p.id===id)?.tags===1);
+  assert.ok(before.players[0].ammo<before.players[1].ammo);
   owner.ws.terminate();
   await wait(guests[0],m=>m.players?.some(p=>p.id===id&&p.away));
   assert.equal((await connect(join)).hello.code,'FULL');
@@ -831,6 +876,7 @@ test('a private host can resume a full online room without sharing the host code
   const after=await wait(back,m=>m.players?.length===4);
   assert.equal(after.host,id);
   assert.equal(after.players[0].tags,1);
+  assert.equal(after.players[0].ammo,before.players[0].ammo);
   assert.equal(after.players[0].slot,before.players[0].slot);
   assert.equal(after.players[0].name,'Host');
   assert.ok(!after.players[0].away);

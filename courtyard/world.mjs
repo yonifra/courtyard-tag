@@ -1,5 +1,5 @@
 // Coordinates are shared with Blender: x/y on the ground, z above it. Angles in radians.
-export const PROTOCOL = 5;
+export const PROTOCOL = 6;
 export const CAPACITY = 4;
 export const REJOIN_GRACE_MS = 20000;
 export const STEP = 1 / 60;
@@ -12,11 +12,11 @@ export const RUSH_TIME = 3.2;
 const DRAW_TIME = .215;
 const QUICK_DRAW = .082;
 export const BLASTERS = {
-  pulse:{name:'Pulse',interval:.16,damage:25,reach:45},
-  volt:{name:'Volt-16',interval:.095,damage:20,reach:58,color:'#48d5ff'},
-  nova:{name:'Nova',interval:.37,damage:55,reach:36,color:'#ff983e'}
+  pulse:{name:'Pulse',interval:.16,damage:25,reach:45,capacity:24},
+  volt:{name:'Volt-16',interval:.095,damage:20,reach:58,capacity:36,color:'#48d5ff'},
+  nova:{name:'Nova',interval:.37,damage:55,reach:36,capacity:12,color:'#ff983e'}
 };
-export const ITEM_COLORS={volt:BLASTERS.volt.color,nova:BLASTERS.nova.color,health:'#5bffbc',trap:'#ff6597'};
+export const ITEM_COLORS={volt:BLASTERS.volt.color,nova:BLASTERS.nova.color,health:'#5bffbc',trap:'#ff6597',ammo:'#ffe253'};
 export const TRAP_RADIUS=1.35;
 export const BIRD_FLIGHT = 4.8;
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -42,13 +42,15 @@ const sites={
     volt:[[.7,-24],[12,-4],[-17,6],[53,23],[-41,-39]],
     nova:[[-8,-9],[25,16],[32,-12],[-54,7],[15,39]],
     health:[[0,1],[18,0],[-29,0],[14,-41],[53,-8],[-24,39]],
-    trap:[[2.2,-13.3],[-38,-15],[-15,-40],[-54,-20],[-46,39]]
+    trap:[[2.2,-13.3],[-38,-15],[-15,-40],[-54,-20],[-46,39]],
+    ammo:[[6,-12],[1.8,-17],[16,-8.4],[23,11.8],[-5,5],[-50,-14],[-51,15],[7,38],[-35,-40],[0,-41.9],[29,-42],[54,15]]
   },
   sky:{
     volt:[[-9.28,11.96],[-1.72,-11.96],[-13,0]],
     nova:[[12.72,11.96],[-12.72,-11.96],[13,0]],
     health:[[0,9.35],[0,-9.35],[0,0]],
-    trap:[[-10.05,15.64],[10.05,-15.64],[8,0],[-8,0]]
+    trap:[[-10.05,15.64],[10.05,-15.64],[8,0],[-8,0]],
+    ammo:[[-7.35,13.8],[7.35,-13.8],[9,13],[-9,-13],[2.55,9.2],[-2.55,-9.2],[0,5.1],[0,-5.1]]
   }
 };
 
@@ -158,7 +160,8 @@ function player(world,id,name,slot) {
   const [x,y,angle]=area.starts[slot];
   const {yaw,pitch}=emptyInput(angle,versus?-.022:undefined);
   return {id,name,slot,...position(versus?'sky':'park',x,y,elevation(area,x,y),yaw,pitch),
-    tags:0,shieldUntil:0,travelUntil:0,blaster:'pulse',hasTrap:false,...(versus?{health:MAX_HEALTH,respawnAt:0}:{})};
+    tags:0,shieldUntil:0,travelUntil:0,blaster:'pulse',ammo:BLASTERS.pulse.capacity,
+    hasTrap:false,...(versus?{health:MAX_HEALTH,respawnAt:0}:{})};
 }
 
 export function doorAt(level,p) {
@@ -494,7 +497,7 @@ function damage(world,p,q,amount,source,events) {
   stopCar(world,q);
   q.car=-1;
   q.respawnAt=world.time+2.5;
-  q.blaster='pulse';q.hasTrap=false;
+  q.blaster='pulse';q.ammo=0;q.hasTrap=false;
   q.draw=q.focus=q.speed=q.rush=0;
   if(++p.tags===VERSUS_GOAL) {
     world.done=true;
@@ -739,8 +742,10 @@ function collect(world,p,events) {
       if(p.hasTrap)continue;
       p.hasTrap=true;
     } else {
-      if(p.blaster===kind)continue;
-      p.blaster=kind;
+      const next=kind==='ammo'?p.blaster:kind;
+      if(p.blaster===next && p.ammo===BLASTERS[next].capacity)continue;
+      p.blaster=next;
+      p.ammo=BLASTERS[next].capacity;
     }
     world.itemTimes[id]=world.time+12;
     events.push({type:'pickup',round:world.round,player:p.id,kind});
@@ -831,7 +836,7 @@ export function tick(world,inputs,dt=STEP) {
     const input=inputs.get(p.id);
     if(p.respawnAt) {
       if(world.time>=p.respawnAt && !p.away)
-        Object.assign(p,freeSpawn(world,p),{health:MAX_HEALTH,respawnAt:0,shieldUntil:world.time+2});
+        Object.assign(p,freeSpawn(world,p),{health:MAX_HEALTH,ammo:BLASTERS.pulse.capacity,respawnAt:0,shieldUntil:world.time+2});
       if(input)Object.assign(input,emptyInput(p.yaw,p.pitch));
       continue;
     }
@@ -854,10 +859,12 @@ export function tick(world,inputs,dt=STEP) {
   for (const p of world.players) {
     const input=inputs.get(p.id);
     if (!input||p.away||p.respawnAt||p.car>=0||world.mode==='explore')continue;
+    if(!p.ammo){input.tap=false;continue;}
     if (!input.draw) input.tap=false;
     if (p.draw<1 || p.cooldown>0 || !(input.tap||input.fire))continue;
     input.tap=false;
     const blaster=BLASTERS[p.blaster];
+    p.ammo--;
     p.cooldown=blaster.interval;
     if(world.mode==='versus')p.shieldUntil=0;
     const hit=target(world,p,input.touch);

@@ -85,8 +85,11 @@ p{font-size:16px;line-height:1.5}
 #gear{display:grid;place-items:center;width:21px;height:21px;background:var(--teal);color:var(--deep);border-radius:3px}
 #speed{min-width:2ch;text-align:right;color:var(--cream);font:italic 900 26px/1 BarlowPark,sans-serif}
 #modelName{border-left:1px solid #ffffff46;padding-left:8px;color:var(--cream)}
-#flock,#rush,#shield,#health{display:flex;align-items:center;gap:6px;margin-top:5px;color:var(--teal);background:#071d1cd9;width:fit-content;border-radius:4px;padding:5px 9px;font-size:12px;font-weight:700}
-#health.low{color:var(--alert)}
+.vitals{display:flex;gap:5px}
+#flock,#rush,#shield,#health,#ammo{display:flex;align-items:center;gap:6px;margin-top:5px;color:var(--teal);background:#071d1cd9;width:fit-content;border-radius:4px;padding:5px 9px;font-size:12px;font-weight:700}
+#ammo{color:var(--gold);font-variant-numeric:tabular-nums}
+#health.low,#ammo.low{color:var(--alert)}
+#fire.empty{background:#3f2623;color:var(--alert);border-color:var(--alert)}
 #hp{font-variant-numeric:tabular-nums}
 #health span{width:70px;height:7px;transform:skewX(-12deg);background:#41615d}
 #hpFill{display:block;height:100%;transform-origin:left;background:currentColor}

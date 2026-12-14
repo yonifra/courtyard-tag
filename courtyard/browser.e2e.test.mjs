@@ -495,6 +495,20 @@ test('mouse focus and pulse are independent, including the second held button',{
     assert.equal(p.state.players[0].focus,1);
     await p.page.keyboard.up('z');
     await p.reached(()=>p.state.players[0].focus===0);
+    const ammo=p.page.getByRole('meter',{name:'Ammo'});
+    assert.equal(await ammo.count(),1);
+    await p.page.keyboard.down('f');
+    await p.reached(()=>p.state.players[0].ammo===0);
+    await ammo.and(p.page.locator('[aria-valuenow="0"]')).waitFor();
+    const last=p.frames.length,dry=p.state.time;
+    await p.reached(()=>p.state.time>dry+.45);
+    await p.page.keyboard.up('f');
+    assert.equal(p.frames.length,last);
+    await p.snap('empty');
+    await p.approachCar();
+    await p.reached(()=>p.state.players[0].ammo>0);
+    await p.page.keyboard.press('f');
+    await p.reached(()=>p.frames.length===last+1);
     assert.deepEqual(p.errors,[]);
   } finally {await p.finish();}
 });

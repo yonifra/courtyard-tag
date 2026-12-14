@@ -52,8 +52,11 @@
     <div id="shade"></div>
     <div class="topLeft">
       <div class="mission"><svg><use id="taskSvg" href="#pulse"/></svg><div><small id="objective">Bots tagged</small><strong id="score">0 / 10</strong></div><div id="team" hidden></div></div>
-      <div id="health" role="meter" aria-label="Health" aria-valuemin="0" hidden><b id="hp"></b> HP<span><i id="hpFill"></i></span></div>
-      <div id="shield" role="meter" aria-label="Shield" aria-valuemin="0" hidden><svg><use href="#shieldIcon"/></svg>Shield<span id="cells"></span></div>
+      <div class="vitals">
+        <div id="health" role="meter" aria-label="Health" aria-valuemin="0" hidden><b id="hp"></b> HP<span><i id="hpFill"></i></span></div>
+        <div id="shield" role="meter" aria-label="Shield" aria-valuemin="0" hidden><svg><use href="#shieldIcon"/></svg>Shield<span id="cells"></span></div>
+        <div id="ammo" role="meter" aria-label="Ammo" aria-valuemin="0" hidden>Ammo <b id="supply"></b></div>
+      </div>
       <div id="dash" hidden><span id="gear">P</span><b id="speed">0</b> km/h<span id="modelName" hidden></span></div>
       <div id="rush" role="status" hidden><svg><use href="#chevrons"/></svg> Rush <span><i id="rushTime"></i></span></div>
       <div id="flock" hidden><svg><use href="#bird"/></svg><span id="birdCount"></span></div>
@@ -67,7 +70,7 @@
     <div id="out" role="status" hidden><strong>Knocked out</strong><span id="respawn"></span></div>
     <div id="warning" role="status" hidden><svg id="direction" viewBox="0 0 20 20"><path fill="currentColor" stroke="none" d="M10 1 18 18 10 14 2 18Z"/></svg><strong id="alertText">Dodge!</strong><i id="countdown"></i></div>
     <div id="hit" hidden><svg viewBox="0 0 40 40"><path d="M4 4l9 9m14 14 9 9M36 4l-9 9M13 27l-9 9"/></svg></div>
-    <canvas id="radar" width="260" height="260" aria-label="Radar. Gold dots are bots, white cars are available, mint arrows are speed pads and diamonds are lifts."></canvas>
+    <canvas id="radar" width="260" height="260" aria-label="Radar. Gold dots are bots, yellow bars are ammo, white cars are available, mint arrows are speed pads and diamonds are lifts."></canvas>
     <button id="use" hidden><svg><use id="useIcon" href="#lift"/></svg><span id="useLabel">Enter loft</span><kbd aria-hidden="true">Q</kbd></button>
     <div id="tip"></div>
     <button id="equip"><svg><use href="#pulse"/></svg><span><span id="equipLabel">Draw</span><small id="loadout" hidden></small></span><kbd>E</kbd></button>
@@ -135,7 +138,7 @@
         </dl>
       </details>
       <p class="touchHint">Push farther to sprint. Tap the viewfinder to focus. Hold and drag the gold button to aim and pulse. In a car, steer with the pad and pull back to reverse.</p>
-      <p id="gearHint">Walk over blue Volt-16 or orange Nova pickups to switch blasters. Green kits heal. Pink diamonds give you a Flux trap.</p>
+      <p id="gearHint">Yellow cases refill ammo. Blue Volt-16 and orange Nova pickups switch blasters. Green kits heal. Pink diamonds give you a Flux trap.</p>
     </div>
     <div class="bottom">
       <button id="resume" class="primary" hidden>Resume</button>

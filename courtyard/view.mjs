@@ -259,11 +259,16 @@ function gearModels() {
   piece(health,cube,mint,[0,.026,0],[.256,.074,.27]);
   piece(health,cube,mint,[0,.026,0],[.074,.251,.27]);
   piece(health,cube,mint,[0,-.155,0],[.49,.027,.242]);
+  const ammo=new T.Group(),yellow=glow(ITEM_COLORS.ammo);
+  piece(ammo,cube,black,[0,0,0],[.46,.288,.247]);
+  for(const s of [-1,1])piece(ammo,cube,yellow,[0,s*.13,0],[.49,.056,.255]);
+  for(const x of [-.11,0,.11])
+    piece(ammo,cube,yellow,[x,0,0],[.052,.135,.262]).rotation.z=-.23;
   piece(trap,cube,rubber,[0,-.1,0],[.34,.108,.34]).rotation.y=PI/4;
   piece(trap,cube,pink,[0,-.082,0],[.35,.019,.35]).rotation.y=PI/4;
   piece(trap,cube,pink,[0,.149,0],[.192,.192,.192]).rotation.set(PI/4,0,PI/4);
   piece(trap,ring,pink,[0,.014,0],[.143,.143,.12]).rotation.x=PI/2;
-  return {volt:batchModel(volt),nova:batchModel(nova),health:batchModel(health),trap:batchModel(trap)};
+  return {volt:batchModel(volt),nova:batchModel(nova),health:batchModel(health),ammo:batchModel(ammo),trap:batchModel(trap)};
 }
 
 function supplies(scene,level) {
