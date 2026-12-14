@@ -1,5 +1,5 @@
 import ground from './.build/ground.json';
-import {addPlayer, alignCar, areaFor, available, BLASTERS, CAPACITY, carAt, clamp, COLORS, createWorld, doorAt,
+import {addPlayer, alignCar, areaFor, available, BLASTERS, CAPACITY, CAR_HP, carAt, carCondition, clamp, COLORS, createWorld, doorAt,
   drawProgress, ease, emptyInput, insideCharge, ITEM_COLORS, levelFrom, MAX_HEALTH, PROTOCOL, REJOIN_GRACE_MS,
   restart, RUN_SPEED, RUSH_TIME, SHIELDS, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
 import {makeView} from './view.mjs';
@@ -99,6 +99,21 @@ function flutter() {
   source.buffer=data;filter.type='bandpass';filter.frequency.value=960;
   source.connect(filter).connect(audio.destination);
   source.start(now);
+}
+
+function boomSound() {
+  if(!sound||audio?.state!=='running')return;
+  chirp(156,39,.51,.095);
+  const buf=audio.createBuffer(1,Math.floor(audio.sampleRate*.69),audio.sampleRate);
+  const channel=buf.getChannelData(0);
+  for(let j=0;j<channel.length;j++)channel[j]=(Math.random()-.5)*.49*Math.exp(-7*j/channel.length);
+  const wave=audio.createBufferSource(),filter=audio.createBiquadFilter();
+  wave.buffer=buf;
+  filter.type='lowpass';
+  filter.frequency.setValueAtTime(2250,audio.currentTime);
+  filter.frequency.exponentialRampToValueAtTime(120,audio.currentTime+.43);
+  wave.connect(filter).connect(audio.destination);
+  wave.start();
 }
 
 function vehicleControls(p) {
@@ -348,8 +363,10 @@ function sendControls() {
 
 function networkCars(poses,k) {
   world.cars.forEach((car,i)=>{
+    const state=poses[i],factor=!!state.hp!==!!car.hp?1:k;
+    carCondition(world,car,state.hp,state.returnAt);
     for(const key of ['x','y','z','yaw','tilt','bank','speed','steer','travel'])
-      car[key]+=(poses[i][key]-car[key])*k;
+      car[key]+=(state[key]-car[key])*factor;
     alignCar(car);
   });
 }
@@ -499,6 +516,13 @@ function gameEvent(e) {
   if(e.type==='notice')return toast(e.message);
   if(e.type==='rival')return rivalPulse(e);
   if(e.round!==world.round)return;
+  if(e.type==='blast') {
+    if(e.zone!==me().zone)return;
+    view.blast(e);
+    boomSound();
+    if(e.player===id)toast('Car destroyed');
+    return;
+  }
   if(e.type==='pickup') {
     if(e.player!==id)return;
     chirp(480,1100,.23,.059);
@@ -525,7 +549,7 @@ function pulse(e) {
     } else chirp(710,1190,.18,.041);
     if(p.id===id)hitUntil=performance.now()+194;
     const who=p.id===id?'You':p.name;
-    if(e.kind==='player')return;
+    if(e.kind==='player'||e.kind==='car')return;
     if(e.kind==='bird')toast(p.id===id?'Pigeon tagged!':`${who} sent a pigeon flying`);
     else toast(p.id===id?'Bot tagged':`${who} tagged a bot`);
   }
@@ -542,7 +566,7 @@ function damageFeedback(e) {
     return;
   }
   if(!to)return;
-  const source=e.source==='car'?'Car KO':e.source==='trap'?'Flux KO':'KO';
+  const source=e.source==='car'||e.source==='wreck'?'Car KO':e.source==='trap'?'Flux KO':'KO';
   if(e.hit===id) {
     damageUntil=performance.now()+280;
     chirp(215,72,.235,.07);
@@ -876,7 +900,7 @@ function drawRadar(p) {
     radar.beginPath();radar.moveTo(-6,3);radar.lineTo(0,-3);radar.lineTo(6,3);radar.stroke();radar.restore();
   }
   if(p.zone==='park')for(const [i,car] of world.cars.entries()){
-    if(world.players.some(q=>q.car===i))continue;
+    if(!car.hp||world.players.some(q=>q.car===i))continue;
     radar.save();radar.translate((car.x-p.x)*k,(p.y-car.y)*k);radar.rotate(car.yaw);
     radar.fillStyle='#fff9e4';radar.beginPath();radar.roundRect(-5,-9,10,18,3);radar.fill();
     radar.fillStyle='#173033';radar.fillRect(-4,-5,8,4);radar.fillRect(-4,4,8,2);radar.restore();
@@ -972,9 +996,15 @@ function hud(now) {
   if($('useIcon').getAttribute('href')!==icon)$('useIcon').setAttribute('href',icon);
   show('use',atDoor||nearCar);
   if(driving) {
-    const speed=world.cars[p.car].speed;
+    const {speed,hp}=world.cars[p.car];
     text('speed',String(Math.round(Math.abs(speed)*3.6)));
     text('gear',Math.abs(speed)<.14?'P':speed>0?'D':'R');
+    const condition=Math.ceil(100*hp/CAR_HP);
+    if($('condition').getAttribute('aria-valuenow')!==String(condition)) {
+      $('condition').setAttribute('aria-valuenow',condition);
+      $('condition').classList.toggle('low',condition<=35);
+      text('repair',`${condition}%`);
+    }
   }
   show('radar',mode!=='explore'||sky||driving);
   text('equipLabel',input.draw?'Stow':'Draw');

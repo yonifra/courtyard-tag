@@ -2,7 +2,7 @@ import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone} from 'three/addons/utils/SkeletonUtils.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {areaFor,available,BLASTERS,COLORS,clamp,ease,elevation,ITEM_COLORS,RUN_SPEED,RUSH_TIME,TRAP_RADIUS,viewpoint,WALK_SPEED} from './world.mjs';
+import {areaFor,available,BLASTERS,CAR_HP,COLORS,clamp,ease,elevation,ITEM_COLORS,RUN_SPEED,RUSH_TIME,TRAP_RADIUS,viewpoint,WALK_SPEED} from './world.mjs';
 import {accent,bindMotion,pigeonPose} from './motion.mjs';
 
 const vec=(x,y,z)=>new T.Vector3(x,z,-y);
@@ -109,12 +109,24 @@ function placePark(scene,gltf) {
     park.add(root);
     const shade=blob(root,3.15);
     shade.scale.y=6.1;shade.position.y=.025;shade.material.opacity=.93;
-    return {root,tires,tail};
+    const smoke=new T.Group();
+    const soot=new T.MeshBasicMaterial({color:0x363536,transparent:true,opacity:.46,depthWrite:false});
+    for(let i=0;i<3;i++)mesh(smoke,orb,soot);
+    root.add(smoke);
+    return {root,tires,tail,smoke};
   });
   function placeCars(world) {
     if(!park.visible)return;
     for(const [id,car] of world.cars.entries()) {
-      const {root,tires,tail}=cars[id];
+      const {root,tires,tail,smoke}=cars[id];
+      root.visible=car.hp>0;
+      if(!root.visible)continue;
+      smoke.visible=car.hp<=CAR_HP/2;
+      if(smoke.visible)smoke.children.forEach((puff,j)=>{
+        const t=(world.time*1.12+j/3)%1;
+        puff.position.set(.26*t,.84+t*.86,-1.45+t*.38);
+        puff.scale.setScalar(.19*sin(t*PI));
+      });
       root.position.set(car.x,car.z+.008,-car.y);
       root.rotation.set(car.tilt,-car.yaw,car.bank,'YXZ');
       for(const {part,front} of tires)
@@ -486,7 +498,7 @@ export async function makeView(canvas,map,progress) {
   });
 
   let width=0,height=0,shotTime=-1,stage=null,round=0;
-  const actors=new Map(), bots=[], bursts=[],queued=[];
+  const actors=new Map(), bots=[], bursts=[],blasts=[],queued=[];
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   const sparkMatrix=new T.Matrix4();
   function pulse(event,who) {
@@ -517,7 +529,45 @@ export async function makeView(canvas,map,progress) {
     bursts.push({m,core,ray,streak,halo,spark,wave,bits,directions,from,to,length,axis,t:0,
       duration:clamp(length/178,.045,.102),zone:event.zone});
   }
+  const cloudGeometry=new T.IcosahedronGeometry(1,1);
+  const waveGeometry=new T.RingGeometry(.91,1,48);
+  const ember=new T.Color(0xff651b),ash=new T.Color(0x534e52);
+  function blast(event) {
+    const material=new T.MeshBasicMaterial({transparent:true,depthWrite:false});
+    const cloud=new T.InstancedMesh(cloudGeometry,material,reduced.matches?5:18);
+    cloud.frustumCulled=false;
+    const rim=new T.MeshBasicMaterial({color:0xffda68,transparent:true,depthWrite:false,side:T.DoubleSide});
+    const wave=mesh(scene,waveGeometry,rim);
+    wave.rotation.x=-PI/2;
+    wave.position.copy(vec(...event.end));
+    cloud.position.copy(wave.position);
+    scene.add(cloud);
+    blasts.push({cloud,wave,zone:event.zone,radius:event.radius,t:0});
+  }
   function effects(dt,zone) {
+    for(let i=blasts.length-1;i>=0;i--) {
+      const b=blasts[i],{cloud,wave,radius,t}=b;
+      if(t>=1||b.zone!==zone) {
+        scene.remove(cloud,wave);
+        cloud.dispose();cloud.material.dispose();wave.material.dispose();
+        blasts.splice(i,1);
+        continue;
+      }
+      const spread=1-(1-t)**4;
+      wave.scale.setScalar(radius*(reduced.matches?1:spread));
+      wave.material.opacity=.94*(1-ease(t/.55));
+      cloud.material.opacity=(reduced.matches?.36:.94)*(1-ease((t-.19)/.81));
+      cloud.material.color.set(0xfff4ae).lerp(ember,ease(t/.22)).lerp(ash,ease((t-.2)/.45));
+      for(let j=0;j<cloud.count;j++) {
+        const a=j*2.4,r=radius*spread*(.08+.44*(j%5)/4);
+        const size=radius*(.105+.09*(j%3))*sin(PI*(.12+.88*Math.sqrt(t)));
+        sparkMatrix.makeScale(size,size,size);
+        sparkMatrix.setPosition(r*cos(a),radius*(.25*spread*(j%4)/3+.48*t*t),r*sin(a));
+        cloud.setMatrixAt(j,sparkMatrix);
+      }
+      cloud.instanceMatrix.needsUpdate=true;
+      b.t+=dt;
+    }
     for(let j=bursts.length-1;j>=0;j--) {
       const e=bursts[j],t=e.t;
       if(t>.48||e.zone!==zone) {
@@ -574,6 +624,7 @@ export async function makeView(canvas,map,progress) {
       for(const a of actors.values())a.dispose();
       actors.clear();
       for(const e of bursts)e.t=1;
+      for(const b of blasts)b.t=1;
     }
     const pov=viewpoint(level,me);
     const narrow=camera.aspect<.95;
@@ -648,6 +699,6 @@ export async function makeView(canvas,map,progress) {
     effects(dt,me.zone);
     renderer.render(scene,camera);
   }
-  return {draw,pulse,rivalPulse:event=>launch(event,0xff4936,vec(...event.from)),
+  return {draw,pulse,blast,rivalPulse:event=>launch(event,0xff4936,vec(...event.from)),
     knockout:event=>launch(event,event.source==='trap'?ITEM_COLORS.trap:0xffbd42,vec(...event.end).add(new T.Vector3(0,1.3,0)))};
 }

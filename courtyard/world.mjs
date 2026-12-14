@@ -6,6 +6,7 @@ export const STEP = 1 / 60;
 export const COLORS = ['#60ebdc', '#ffb056', '#fc7793', '#90baff'];
 export const VERSUS_GOAL = 7;
 export const MAX_HEALTH = 100;
+export const CAR_HP = 150;
 export const WALK_SPEED = 2.19;
 export const RUN_SPEED = 7.2;
 export const RUSH_TIME = 3.2;
@@ -444,7 +445,7 @@ function moveRivals(world,dt) {
       else b.vx=b.vy=0;
     }
     let h=elevation(level,b.x,b.y)+slots[b.id][2]+.12*sin(time*2.3+b.id);
-    for(const car of world.cars)if(overlapsCircle(car,b.x,b.y,.65))h=max(h,car.top+.65);
+    for(const car of world.cars)if(car.hp && overlapsCircle(car,b.x,b.y,.65))h=max(h,car.top+.65);
     b.z+=clamp((h-b.z)*response,-dt*3,dt*3);
   }
 }
@@ -561,28 +562,82 @@ export function target(world,p,touch=false) {
   }
   if(world.mode==='versus') {
     for (const q of world.players) {
-      if(!opponent(world,p,q))continue;
-      if(q.car>=0) {
-        const car=world.cars[q.car];
-        if(picked || contact.block!==car)continue;
-        const end=eye.map((v,i)=>v+dir[i]*distance);
-        if((end[0]-p.x)*dir[0]+(end[1]-p.y)*dir[1]>0 && inSight(level,origin,...end,.035,car))
-          picked={kind:'player',id:q.id,end};
-        continue;
-      }
+      if(q.car>=0||!opponent(world,p,q))continue;
       for(const h of [.39,1.02,1.59])consider('player',q.id,q.x,q.y,q.z+h,.35);
     }
   } else if (p.zone==='park') {
     for(const b of world.bots)if(!b.tagged)consider('bot',b.id,b.x,b.y,b.z,.43);
     for(const b of level.pigeons)if(!flying(world,b.id))consider('bird',b.id,b.x,b.y,b.z+.158,.196);
   }
-  return picked??nearby??{kind:'miss',id:null,end:eye.map((v,i)=>v+dir[i]*distance)};
+  if(picked)return picked;
+  const end=eye.map((v,i)=>v+dir[i]*distance);
+  const index=p.zone==='park'?world.cars.indexOf(contact.block):-1;
+  if(index>=0) {
+    const driver=world.players.find(q=>q.car===index);
+    if((!driver||opponent(world,p,driver)) && (end[0]-p.x)*dir[0]+(end[1]-p.y)*dir[1]>0 &&
+       inSight(level,origin,...end,.035,contact.block))return {kind:'car',id:index,end};
+  }
+  return nearby??{kind:'miss',id:null,end};
 }
 
 const standardCar={width:1.9,length:4.44,height:1.54,front:[.8,1.36],rear:[.8,-1.36]};
 function parkedCar([x,y,yaw,model=standardCar]) {
   return {...orient([x,y,model.width/2,model.length/2,-yaw,model.height,0]),model,
-    yaw,z:0,tilt:0,bank:0,speed:0,steer:0,travel:0};
+    yaw,z:0,tilt:0,bank:0,speed:0,steer:0,travel:0,hp:CAR_HP,returnAt:0};
+}
+
+// Keep car indices stable for the rigs and drivers, but remove destroyed boxes from all traces.
+export function carCondition(world,car,hp,returnAt) {
+  if(car.hp && !hp)world.level.blocks=world.level.blocks.filter(b=>b!==car);
+  if(!car.hp && hp)world.level.blocks.push(car);
+  car.hp=hp;
+  car.returnAt=returnAt;
+}
+
+function returnCars(world) {
+  for(const [id,car] of world.cars.entries()) {
+    if(!car.returnAt||world.time<car.returnAt)continue;
+    const bay=parkedCar(world.level.parking[id]);
+    if(world.players.some(p=>p.zone==='park' && !p.respawnAt && overlapsCircle(bay,p.x,p.y,.55)) ||
+       world.cars.some(other=>other.hp && overlapsBox(bay,other)))continue;
+    carCondition(world,car,CAR_HP,0);
+    Object.assign(car,bay);
+  }
+}
+
+function blast(world,owner,center,source,radius,events) {
+  const {zone,x,y,z}=center,area=areaFor(world.level,center);
+  events.push({type:'blast',source,round:world.round,player:owner.id,zone,end:[x,y,z],radius});
+  if(world.done)return;
+  function reaches(q,h) {
+    return hypot(q.x-x,q.y-y,h-z)<=radius && inSight(area,center,q.x,q.y,h,.04);
+  }
+  if(world.mode==='versus') {
+    for(const q of world.players) {
+      if(q.car<0 && opponent(world,owner,q,zone) && reaches(q,q.z+1))
+        damage(world,owner,q,MAX_HEALTH,source,events);
+      if(world.done)break;
+    }
+  } else if(zone==='park') {
+    for(const b of world.bots) {
+      if(!b.tagged && reaches(b,b.z))tagBot(world,owner,b,source,events);
+      if(world.done)break;
+    }
+  }
+}
+
+function hitCar(world,p,id,amount,events) {
+  const car=world.cars[id],driver=world.players.find(q=>q.car===id);
+  if(!car.hp || (driver && !opponent(world,p,driver)))return;
+  const hp=max(0,car.hp-amount);
+  carCondition(world,car,hp,hp?0:world.time+12);
+  if(driver)damage(world,p,driver,hp?amount:MAX_HEALTH,hp?'pulse':'wreck',events);
+  if(!hp) {
+    car.speed=car.steer=0;
+    blast(world,p,{zone:'park',x:car.x,y:car.y,z:car.z+.82},'wreck',4,events);
+  } else if(!driver) {
+    events.push({type:'notice',player:p.id,message:`Car · ${Math.ceil(100*hp/CAR_HP)}%`});
+  }
 }
 
 // Cars are also the moving collision boxes used by walking, the camera and light tags.
@@ -602,7 +657,7 @@ export function carAt(world,p) {
   if(p.zone!=='park'||!p.grounded||p.car>=0||p.respawnAt)return -1;
   let best=-1,range=Infinity;
   for(const [id,car] of world.cars.entries()) {
-    if(abs(car.z-p.z)>1.4||!overlapsCircle(car,p.x,p.y,1.45)||world.players.some(q=>q.car===id))continue;
+    if(!car.hp||abs(car.z-p.z)>1.4||!overlapsCircle(car,p.x,p.y,1.45)||world.players.some(q=>q.car===id))continue;
     const distance=hypot(p.x-car.x,p.y-car.y);
     if(distance<range && clearDoor(world.level,car,p.x,p.y,p.z)) {
       best=id;range=distance;
@@ -804,7 +859,7 @@ export function addPlayer(world,id,name) {
   const slot=world.level.starts.findIndex((_,i)=>!world.players.some(p=>p.slot===i));
   if (slot<0)throw new Error('The room is full.');
   const p=player(world,id,name,slot);
-  if(p.zone==='park' && world.cars.some(c=>overlapsCircle(c,p.x,p.y,radius)))
+  if(p.zone==='park' && world.cars.some(c=>c.hp && overlapsCircle(c,p.x,p.y,radius)))
     Object.assign(p,freeSpawn(world,p));
   world.players.push(p);
   if (!world.round) restart(world);
@@ -812,7 +867,10 @@ export function addPlayer(world,id,name) {
 }
 
 export function restart(world) {
-  world.cars.forEach((c,i)=>Object.assign(c,parkedCar(world.level.parking[i])));
+  world.cars.forEach((c,i)=>{
+    carCondition(world,c,CAR_HP,0);
+    Object.assign(c,parkedCar(world.level.parking[i]));
+  });
   world.bots=world.mode==='coop'||world.mode==='solo'?slots.map((_,id)=>({id,tagged:false})):[];
   world.flights=world.level.pigeons.map(()=>-1);
   world.itemTimes=world.level.items.map(()=>0);
@@ -831,6 +889,7 @@ export function tick(world,inputs,dt=STEP) {
   const events=[];
   if (world.done)return events;
   world.time+=dt;
+  returnCars(world);
   if(world.mode==='coop')animateDrones(world);
   for (const p of world.players) {
     const input=inputs.get(p.id);
@@ -872,6 +931,8 @@ export function tick(world,inputs,dt=STEP) {
       hit:hit.id,end:hit.end,time:world.time,blaster:p.blaster});
     if (hit.kind==='bird') {
       world.flights[hit.id]=world.time;
+    } else if(hit.kind==='car') {
+      hitCar(world,p,hit.id,blaster.damage,events);
     } else if (hit.kind==='player') {
       const other=world.players.find(q=>q.id===hit.id);
       damage(world,p,other,blaster.damage,'pulse',events);
@@ -886,6 +947,6 @@ export function tick(world,inputs,dt=STEP) {
 }
 
 export function snapshot({players,cars,bots,flights,itemTimes,traps,time,done,round,mode,winner}) {
-  const poses=cars.map(({x,y,z,yaw,tilt,bank,speed,steer,travel})=>({x,y,z,yaw,tilt,bank,speed,steer,travel}));
+  const poses=cars.map(({x,y,z,yaw,tilt,bank,speed,steer,travel,hp,returnAt})=>({x,y,z,yaw,tilt,bank,speed,steer,travel,hp,returnAt}));
   return {type:'state',players,cars:poses,bots,flights,itemTimes,traps,time,done,round,mode,winner,host:players[0]?.id};
 }

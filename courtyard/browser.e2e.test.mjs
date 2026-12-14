@@ -509,6 +509,19 @@ test('mouse focus and pulse are independent, including the second held button',{
     await p.reached(()=>p.state.players[0].ammo>0);
     await p.page.keyboard.press('f');
     await p.reached(()=>p.frames.length===last+1);
+    await p.page.keyboard.down('s');
+    await p.reached(()=>p.state.players[0].y> -30.4);
+    await p.page.keyboard.up('s');
+    await p.reached(()=>p.state.players[0].speed<.05);
+    const player=p.state.players[0],car=p.state.cars[3];
+    const dx=car.x-player.x,dy=car.y-player.y,range=Math.hypot(dx,dy);
+    await p.turn(Math.round((Math.atan2(dx,dy)-Math.asin(.73/range)-player.yaw)/.00268),
+      Math.round((player.pitch-Math.atan2(car.z+.7-player.z-1.74,range))/.00268));
+    await p.page.keyboard.down('f');
+    await p.reached(()=>p.state.cars[3].hp===0);
+    await p.page.keyboard.up('f');
+    await p.page.getByText('Car destroyed',{exact:true}).waitFor();
+    await p.snap('car-burst');
     assert.deepEqual(p.errors,[]);
   } finally {await p.finish();}
 });

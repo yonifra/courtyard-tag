@@ -70,6 +70,10 @@ obstacles, paths and skate banks. Cars stop for Co-op teammates and
 shielded players. You can tag hovering bots on contact. In Versus,
 driving into an opponent on foot scores a KO, and hits on your car
 reduce your HP. Walls, trees, buses and other cars stay solid.
+Repeated hits damage parked cars and vehicles driven by opponents.
+At half health they smoke; at zero they explode and disappear. The
+burst can tag nearby opponents or bots, but not teammates. A replacement
+returns after 12 seconds once the original parking space is clear.
 Anyone in the room can take a parked car, but only one person can drive
 it at a time. Step out to light-tag. Rematches reset all parking spots.
 

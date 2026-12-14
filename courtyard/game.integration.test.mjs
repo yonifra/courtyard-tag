@@ -265,24 +265,89 @@ test('street bots can be tagged by car in solo and Co-op',()=>{
   }
 });
 
-// AC: A driver is still a Versus opponent and a vacant car still provides cover.
-// Behavior: Hit an occupied car → driver is knocked out and the seat is released → parked car blocks further hits.
+// AC: A driver is still a Versus opponent and a car eventually bursts from repeated hits.
+// Behavior: Hit an occupied car → driver is knocked out → continued hits destroy the unoccupied car.
 // @category: core-functionality
 // @dependency: shared simulation, vehicle collision
 // @complexity: medium
 // ROI: 9
-test('a driver takes Versus damage through the visible car and leaves it parked after a KO',()=>{
+test('a driver takes Versus damage and the same car can then be destroyed without scoring twice',()=>{
   const {w,p,input,inputs,step}=streetDrive(8,-39.2,Math.PI/2,'versus');
   input.forward=0;
   const q=addPlayer(w,'b','Rival');
   Object.assign(q,{zone:'park',x:0,y:-38.47,z:0,viewZ:0});
   inputs.set(q.id,{...emptyInput(Math.PI/2,-.07),draw:true,fire:true});
-  for(let k=0;k<80;k++)step();
+  const events=[];
+  for(let k=0;k<80;k++)events.push(...step());
   assert.equal(q.tags,1);
   assert.equal(p.health,0);
   assert.equal(p.car,-1);
   assert.equal(w.cars[0].speed,0);
+  assert.equal(w.cars[0].hp,0);
+  assert.equal(events.filter(e=>e.type==='blast'&&e.source==='wreck').length,1);
   assert.equal(target(w,q).id,null);
+});
+
+// AC: Any parked vehicle can explode, disappear as cover and return when its bay is empty.
+// Behavior: Hit the south car → walk into the cleared space → step away and see the car return.
+// @category: core-functionality
+// @dependency: exported vehicles, collision, room snapshots
+// @complexity: high
+// ROI: 10
+test('parked cars take damage, lose their collision and only return in a clear parking space',()=>{
+  const w=createWorld(level),p=addPlayer(w,'a','A'),car=w.cars[3],full=car.hp;
+  const i={...emptyInput(Math.PI/2,-.12),draw:true,tap:true},inputs=new Map([[p.id,i]]);
+  Object.assign(p,{x:-2,y:-35.5,z:0,viewZ:0});
+  for(let j=0;j<9;j++)tick(w,inputs);
+  assert.ok(car.hp>0 && car.hp<full);
+  assert.equal(snapshot(w).cars[3].hp,car.hp);
+  i.fire=true;
+  const events=[];
+  for(let j=0;j<90;j++)events.push(...tick(w,inputs));
+  assert.equal(events.filter(e=>e.type==='blast').length,1);
+  assert.equal(car.hp,0);
+  assert.ok(snapshot(w).cars[3].returnAt>w.time);
+  assert.notEqual(target(w,p).kind,'car');
+  i.fire=false;i.forward=1;i.run=true;
+  for(let j=0;j<48;j++)tick(w,inputs);
+  assert.ok(Math.abs(p.x-car.x)<.7);
+  w.time=car.returnAt;
+  i.forward=0;i.use=true;
+  tick(w,inputs);
+  assert.equal(p.car,-1);
+  assert.equal(car.hp,0);
+  p.x=-2;p.vx=0;
+  for(let j=0;j<65;j++)tick(w,inputs);
+  assert.equal(car.hp,full);
+  assert.equal(target(w,p).kind,'car');
+  restart(w);
+  assert.equal(w.cars[3].hp,full);
+  assert.equal(w.cars[3].returnAt,0);
+});
+
+// AC: A car burst affects nearby exposed rivals but never teammates, other zones or players behind cover.
+// Behavior: Destroy a parked car close to two rivals → check cover, knockout attribution and rematch.
+// @category: core-functionality
+// @dependency: shared simulation, visibility
+// @complexity: medium
+// ROI: 9
+test('vehicle bursts respect cover, zones and team rules',()=>{
+  for(const mode of ['versus','coop']) {
+    const l=levelFrom({...ground,cars:[[6,-39,0]],blocks:[[6,-41.5,2,.1,0,4,-1]],surfaces:[]});
+    const w=createWorld(l,mode);
+    const [p,q,r,s]=['a','b','c','d'].map(id=>addPlayer(w,id,id));
+    for(const [person,x,y] of [[p,0,-38.27],[q,7.6,-39],[r,6,-42],[s,4.4,-39]])
+      Object.assign(person,{zone:person===s?'sky':'park',x,y,z:0,viewZ:0});
+    const input={...emptyInput(Math.PI/2,-.09),draw:true,fire:true};
+    const inputs=new Map([[p.id,input]]);
+    for(let j=0;j<100 && w.cars[0].hp!==0;j++)tick(w,inputs);
+    assert.equal(w.cars[0].hp,0);
+    assert.equal(p.tags,mode==='versus'?1:0);
+    assert.equal(!!q.respawnAt,mode==='versus');
+    assert.ok(!r.respawnAt && !s.respawnAt && !p.respawnAt);
+    restart(w);
+    assert.ok(w.cars[0].hp>0);
+  }
 });
 
 function standOnItem(w,p,kind,zone='park') {
