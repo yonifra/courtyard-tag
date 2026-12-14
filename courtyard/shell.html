@@ -25,6 +25,7 @@
     <symbol id="carIcon" viewBox="0 0 24 24"><path d="m3 10 2.6-6h12.8l2.6 6M2 10h20v8H2zM4 18v2m16-2v2M5 14h2m10 0h2"/></symbol>
     <symbol id="shieldIcon" viewBox="0 0 24 24"><path d="m12 2 8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5zM12 6v11"/></symbol>
     <symbol id="flux" viewBox="0 0 24 24"><path d="m12 2 6 8-6 7-6-7zM5 14l-3 3 10 5 10-5-3-3"/></symbol>
+    <symbol id="pouch" viewBox="0 0 24 24"><path fill="currentColor" d="M9 7 7 3l5 1 5-1-2 4c3 2 6 7 6 10s-4 4-9 4-9-1-9-4 3-8 6-10Z"/><path d="M9 7h6m-3 5v4m-2-2h4" stroke="#bc422b"/></symbol>
     <symbol id="chevrons" viewBox="0 0 24 24"><path d="m4 12 8-6 8 6M4 19l8-6 8 6" stroke-width="3"/></symbol>
     <symbol id="focusIcon" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><circle cx="12" cy="12" r="4"/></symbol>
     <symbol id="bird" viewBox="0 0 24 24"><path d="M2 4q6 1 10 7 4-6 10-7-2 7-7 10l1 5-4-2-4 2 1-5Q4 11 2 4Z"/></symbol>
@@ -77,6 +78,7 @@
     <div id="tip"></div>
     <button id="equip"><svg><use href="#pulse"/></svg><span><span id="equipLabel">Draw</span><small id="loadout" hidden></small></span><kbd>E</kbd></button>
     <button id="trap" aria-label="Drop trap" title="Drop Flux trap (T)" hidden><svg><use href="#flux"/></svg>Trap<kbd>T</kbd></button>
+    <button id="toss" aria-label="Throw ChasquiBoom" title="Throw ChasquiBoom (G)" hidden><svg><use href="#pouch"/></svg>Toss<kbd>G</kbd></button>
     <div id="mobile">
       <div id="pad"><i></i><svg><use href="#chevrons"/></svg></div>
       <button aria-label="Jump" id="jump"><svg viewBox="0 0 24 24"><path d="M4 11l8-8 8 8M12 4v15M4 21h16"/></svg></button>
@@ -133,6 +135,7 @@
           <dt>Light pulse</dt><dd>Click or F</dd>
           <dt>Focus</dt><dd>Right click or Z</dd>
           <dt>Drop Flux trap</dt><dd>T</dd>
+          <dt>Throw ChasquiBoom</dt><dd>G</dd>
           <dt>Enter / exit car or lift</dt><dd>Q</dd>
           <dt>Drive · steer · brake</dt><dd>W / S · A / D · Space</dd>
           <dt id="copyHint">Invite · copy link</dt><dd id="copyKey">I · C</dd>
@@ -140,7 +143,7 @@
         </dl>
       </details>
       <p class="touchHint">Push farther to sprint. Tap the viewfinder to focus. Hold and drag the gold button to aim and pulse. In a car, steer with the pad and pull back to reverse.</p>
-      <p id="gearHint">Yellow cases refill ammo. Blue Volt-16 and orange Nova pickups switch blasters. Green kits heal. Pink diamonds give you a Flux trap.</p>
+      <p id="gearHint">Yellow cases refill ammo. Blue and orange pickups switch blasters. Green kits heal. Pink diamonds give you a trap. Pick up a white ChasquiBoom pouch and press G or tap Toss.</p>
     </div>
     <div class="bottom">
       <button id="resume" class="primary" hidden>Resume</button>

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
+import {existsSync} from 'node:fs';
 import {mkdir, mkdtemp, readFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -16,7 +17,9 @@ const folder=fileURLToPath(new URL('./.build/checks/',import.meta.url));
 const game=fileURLToPath(new URL('../Giborei_Israel.html',import.meta.url));
 const zip=fileURLToPath(new URL('../Giborei_Israel_Host.zip',import.meta.url));
 const onlineZip=fileURLToPath(new URL('../Giborei_Israel_Online.zip',import.meta.url));
-const launch=()=>chromium.launch({channel:'chrome',headless:true,
+// Prefer the matched test binary: some desktop Chrome helpers keep launch pipes open after exit.
+const channel=existsSync(chromium.executablePath())?'chromium':'chrome';
+const launch=()=>chromium.launch({channel,headless:true,
   args:['--enable-unsafe-swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding']});
 await mkdir(folder,{recursive:true});
 
@@ -375,6 +378,11 @@ test('the unzipped private host synchronizes four separate Chrome players', {tim
     await Promise.all(all.map(p=>p.page.getByText('Pigeons 1 / 16',{exact:true}).waitFor()));
     console.log('Four browser processes received each player’s pulses and the same pigeon tag.');
     await host.approachCar();
+    await host.button('Throw ChasquiBoom').waitFor();
+    await host.page.keyboard.press('g');
+    await Promise.all(all.map(p=>p.reached(()=>p.state.booms.some(b=>b.owner===host.id))));
+    await Promise.all(all.map(p=>p.reached(()=>!p.state.booms.length && !p.state.players[0].hasBoom)));
+    assert.equal(new Set(all.map(p=>p.state.players[0].ammo)).size,1);
     await host.page.keyboard.press('q');
     await Promise.all(all.map(p=>p.reached(()=>p.state.players[0].car>=0)));
     const car=host.state.players[0].car;
@@ -596,6 +604,16 @@ test('touch driving swaps pulse for a working brake and restores walking on exit
     await p.button('Enter park').tap();
     const drive=await p.approachCar();
     await p.snap('approach');
+    const toss=p.button('Throw ChasquiBoom');
+    assert.equal(await toss.count(),1,'Missing white pouch on the south path');
+    const ammo=p.state.players[0].ammo;
+    await toss.tap();
+    await p.reached(()=>p.state.booms.length===1 && !p.state.players[0].hasBoom);
+    await toss.waitFor({state:'hidden'});
+    await p.snap('toss');
+    await p.reached(()=>p.state.booms.length===0);
+    assert.equal(p.state.players[0].ammo,ammo);
+    await p.page.getByText('ChasquiBoom!',{exact:true}).waitFor();
     const trap=p.button('Drop trap');
     assert.equal(await trap.count(),1,'The south path should offer a touch-accessible trap');
     await trap.tap();

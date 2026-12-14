@@ -515,6 +515,77 @@ test('Flux traps consume a pickup, respect zones and shields, and award one knoc
   assert.ok(!p.hasTrap && w.itemTimes.every(t=>t===0));
 });
 
+// AC: ChasquiBoom is a one-use thrown pickup with a visible flight and a delayed burst.
+// Behavior: Pick up a white pouch → throw with no ammo → see it travel → score once on nearby rivals only.
+// @category: core-functionality
+// @dependency: shared simulation, pickups, room snapshots
+// @complexity: high
+// ROI: 10
+test('ChasquiBoom travels, gives time to dodge and scores once without consuming blaster ammo',()=>{
+  const w=createWorld(level,'versus');
+  const [p,q,r,s]=['p','q','r','s'].map(id=>addPlayer(w,id,id));
+  const i={...emptyInput(Math.PI/2,-.04),toss:true},inputs=new Map([[p.id,i]]);
+  const step=()=>tick(w,inputs);
+  step();
+  assert.equal(snapshot(w).booms?.length,0,'Cannot throw without a pickup');
+  const id=standOnItem(w,p,'boom','sky');
+  step();
+  assert.ok(p.hasBoom && w.itemTimes[id]>w.time);
+  Object.assign(p,{zone:'park',x:0,y:-39.2,z:0,viewZ:0,ammo:0});
+  Object.assign(q,{zone:'park',x:8,y:-39.93,z:0,viewZ:0});
+  Object.assign(r,{zone:'park',x:8,y:-38.8,z:0,shieldUntil:100});
+  Object.assign(s,{zone:'park',x:8,y:-39.2,z:0});
+  i.toss=true;
+  const all=step();
+  const initial=snapshot(w).booms[0];
+  assert.ok(initial && !p.hasBoom && p.ammo===0);
+  assert.equal(initial.owner,p.id);
+  assert.equal(initial.zone,'park');
+  i.toss=true;
+  for(let j=0;j<20;j++)all.push(...step());
+  const flight=snapshot(w).booms;
+  assert.ok(flight.length===1 && flight[0].x>initial.x+1 && flight[0].z>initial.z);
+  assert.equal(q.health,100);
+  s.x=16;
+  for(let j=0;j<90;j++)all.push(...step());
+  assert.equal(all.filter(e=>e.type==='blast' && e.source==='boom').length,1);
+  assert.equal(q.health,0);
+  assert.ok(p.tags===1 && p.health===100 && r.health===100 && s.health===100);
+  assert.equal(w.booms.length,0);
+  assert.equal(p.ammo,0);
+  standOnItem(w,p,'boom','park');step();
+  i.toss=true;step();
+  assert.equal(w.booms.length,1);
+  restart(w);
+  assert.ok(!p.hasBoom && !w.booms.length);
+});
+
+// AC: ChasquiBoom uses the same game-world cover as other tags and respects team rules.
+// Behavior: Throw across a wall or toward a Co-op teammate → burst on the correct side without a friendly knockout.
+// @category: edge-case
+// @dependency: shared simulation, map collision
+// @complexity: medium
+// ROI: 9
+test('ChasquiBoom stops at walls, stays in its zone and cannot tag a teammate',()=>{
+  for(const mode of ['versus','coop']) {
+    const w=createWorld(levelFrom({...ground,blocks:[[5,-39.2,.13,5,0,8,-1]],cars:[]}),mode);
+    const p=addPlayer(w,'p','Earl'),q=addPlayer(w,'q','Guest'),r=addPlayer(w,'r','Other');
+    const i=emptyInput(Math.PI/2,-.04),inputs=new Map([[p.id,i]]);
+    standOnItem(w,p,'boom');
+    tick(w,inputs);
+    assert.ok(p.hasBoom);
+    Object.assign(p,{x:0,y:-39.2,z:0,viewZ:0});
+    Object.assign(q,{x:mode==='versus'?5.7:4.3,y:-39.2,z:0,zone:'park'});
+    Object.assign(r,{x:4.2,y:-39.2,z:0,zone:'sky'});
+    i.toss=true;
+    const events=[];
+    for(let k=0;k<110;k++)events.push(...tick(w,inputs));
+    const blast=events.find(e=>e.type==='blast');
+    assert.ok(blast && blast.end[0]<5 && blast.end[0]>2);
+    assert.ok(!q.respawnAt && !r.respawnAt && !p.tags);
+  }
+});
+
 // AC: The market hurdles are solid but can be jumped.
 // Behavior: Run at a striped barrier → stop at it, or jump across and land beyond it.
 // @category: core-functionality

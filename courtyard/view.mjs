@@ -2,7 +2,7 @@ import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone} from 'three/addons/utils/SkeletonUtils.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {areaFor,available,BLASTERS,CAR_HP,COLORS,clamp,ease,elevation,ITEM_COLORS,RUN_SPEED,RUSH_TIME,TRAP_RADIUS,viewpoint,WALK_SPEED} from './world.mjs';
+import {areaFor,available,BLASTERS,BOOM_RADIUS,CAR_HP,COLORS,clamp,ease,elevation,ITEM_COLORS,RUN_SPEED,RUSH_TIME,TRAP_RADIUS,viewpoint,WALK_SPEED} from './world.mjs';
 import {accent,bindMotion,pigeonPose} from './motion.mjs';
 
 const vec=(x,y,z)=>new T.Vector3(x,z,-y);
@@ -280,7 +280,17 @@ function gearModels() {
   piece(trap,cube,pink,[0,-.082,0],[.35,.019,.35]).rotation.y=PI/4;
   piece(trap,cube,pink,[0,.149,0],[.192,.192,.192]).rotation.set(PI/4,0,PI/4);
   piece(trap,ring,pink,[0,.014,0],[.143,.143,.12]).rotation.x=PI/2;
-  return {volt:batchModel(volt),nova:batchModel(nova),health:batchModel(health),ammo:batchModel(ammo),trap:batchModel(trap)};
+  const boom=new T.Group(),cloth=standard(0xfffcf3),cord=glow(0xff693b);
+  piece(boom,orb,cloth,[0,-.04,0],[.153,.157,.126]);
+  for(const side of [-1,1]) {
+    piece(boom,orb,cloth,[.074*side,-.133,0],[.091,.065,.114]);
+    piece(boom,orb,cloth,[.034*side,.129,0],[.054,.077,.066]).rotation.z=-.51*side;
+    piece(boom,cube,cord,[0,-.041,side*.122],[.105,.106,.016]).rotation.z=PI/4;
+    piece(boom,cube,cloth,[0,-.041,side*.134],[.024,.068,.012]).rotation.z=-.28;
+  }
+  piece(boom,ring,cord,[0,.085,0],[.078,.07,.14]).rotation.x=PI/2;
+  return {volt:batchModel(volt),nova:batchModel(nova),health:batchModel(health),
+    ammo:batchModel(ammo),trap:batchModel(trap),boom:batchModel(boom)};
 }
 
 function supplies(scene,level) {
@@ -296,7 +306,8 @@ function supplies(scene,level) {
     scene.add(body);
     return {body,halo};
   });
-  const pads=[];
+  const pads=[],bags=[];
+  const outline=new T.RingGeometry(.965,1,48);
   return (world,me,home,reduced)=>{
     for(const item of level.items) {
       const {body,halo}=pickups[item.id];
@@ -325,6 +336,25 @@ function supplies(scene,level) {
       root.visible=true;
       groundShadow(root,areaFor(level,trap),trap.x,trap.y);
       halo.material=trap.owner===me.id?glows.health:glows.trap;
+    });
+    bags.forEach(({body,halo})=>{body.visible=halo.visible=false;});
+    world.booms.forEach((bag,i)=>{
+      if(bag.zone!==me.zone)return;
+      if(!bags[i]) {
+        const body=gear.boom.clone();
+        scene.add(body);
+        bags[i]={body,halo:mesh(scene,outline,danger)};
+      }
+      const {body,halo}=bags[i],age=world.time-bag.start;
+      body.visible=true;
+      body.position.copy(vec(bag.x,bag.y,bag.z));
+      body.rotation.z=bag.landed||reduced?0:age*8;
+      body.scale.setScalar(bag.landed?1+.4*ease(1-(bag.burstAt-world.time)/.46):1);
+      halo.visible=bag.landed;
+      if(halo.visible) {
+        groundShadow(halo,areaFor(level,bag),bag.x,bag.y);
+        halo.scale.setScalar(BOOM_RADIUS);
+      }
     });
   };
 }
@@ -426,7 +456,8 @@ function actor(scene,template,p,own) {
       device.visible=shield.visible=false;
       return;
     }
-    const {grip,orientation,kick}=pose(p,area,world.time-last);
+    const bag=world.booms.find(b=>b.owner===p.id && b.zone===p.zone);
+    const {grip,orientation,kick}=pose(p,area,world.time-last,bag?world.time-bag.start:1);
     device.position.copy(grip);
     device.quaternion.copy(orientation);
     device.visible=p.draw>.025;
@@ -531,41 +562,54 @@ export async function makeView(canvas,map,progress) {
   }
   const cloudGeometry=new T.IcosahedronGeometry(1,1);
   const waveGeometry=new T.RingGeometry(.91,1,48);
-  const ember=new T.Color(0xff651b),ash=new T.Color(0x534e52);
+  const ember=new T.Color(0xff651b),ash=new T.Color(0x534e52),flare=new T.Color();
   function blast(event) {
     const material=new T.MeshBasicMaterial({transparent:true,depthWrite:false});
-    const cloud=new T.InstancedMesh(cloudGeometry,material,reduced.matches?5:18);
+    const cloud=new T.InstancedMesh(cloudGeometry,material,reduced.matches?5:26);
     cloud.frustumCulled=false;
     const rim=new T.MeshBasicMaterial({color:0xffda68,transparent:true,depthWrite:false,side:T.DoubleSide});
     const wave=mesh(scene,waveGeometry,rim);
     wave.rotation.x=-PI/2;
     wave.position.copy(vec(...event.end));
     cloud.position.copy(wave.position);
-    scene.add(cloud);
-    blasts.push({cloud,wave,zone:event.zone,radius:event.radius,t:0});
+    const sparks=new T.InstancedMesh(particle,rim,reduced.matches?0:32);
+    sparks.position.copy(wave.position);
+    sparks.frustumCulled=false;
+    scene.add(cloud,sparks);
+    blasts.push({cloud,wave,sparks,zone:event.zone,radius:event.radius,t:0});
   }
   function effects(dt,zone) {
     for(let i=blasts.length-1;i>=0;i--) {
-      const b=blasts[i],{cloud,wave,radius,t}=b;
+      const b=blasts[i],{cloud,wave,sparks,radius,t}=b;
       if(t>=1||b.zone!==zone) {
-        scene.remove(cloud,wave);
-        cloud.dispose();cloud.material.dispose();wave.material.dispose();
+        scene.remove(cloud,wave,sparks);
+        sparks.dispose();cloud.dispose();cloud.material.dispose();wave.material.dispose();
         blasts.splice(i,1);
         continue;
       }
-      const spread=1-(1-t)**4;
+      const spread=1-(1-t)**5;
       wave.scale.setScalar(radius*(reduced.matches?1:spread));
       wave.material.opacity=.94*(1-ease(t/.55));
       cloud.material.opacity=(reduced.matches?.36:.94)*(1-ease((t-.19)/.81));
-      cloud.material.color.set(0xfff4ae).lerp(ember,ease(t/.22)).lerp(ash,ease((t-.2)/.45));
       for(let j=0;j<cloud.count;j++) {
-        const a=j*2.4,r=radius*spread*(.08+.44*(j%5)/4);
-        const size=radius*(.105+.09*(j%3))*sin(PI*(.12+.88*Math.sqrt(t)));
+        const speed=(j%7)/6,a=j*2.4,r=radius*(.055+spread)*(.06+.54*speed);
+        const size=radius*(.069+.055*(j%3))*sin(PI*(.12+.88*Math.sqrt(t)))*(1.16-.4*speed);
+        const age=t+.17*speed+.067*sin(j*7);
+        flare.set(0xfff4b3).lerp(ember,ease(age/.32)).lerp(ash,ease((age-.29)/.34));
+        cloud.setColorAt(j,flare);
         sparkMatrix.makeScale(size,size,size);
-        sparkMatrix.setPosition(r*cos(a),radius*(.25*spread*(j%4)/3+.48*t*t),r*sin(a));
+        sparkMatrix.setPosition(r*cos(a),radius*(.41*spread*(j%4)/3+.48*t*t),r*sin(a));
         cloud.setMatrixAt(j,sparkMatrix);
       }
       cloud.instanceMatrix.needsUpdate=true;
+      cloud.instanceColor.needsUpdate=true;
+      for(let j=0;j<sparks.count;j++) {
+        const a=j*2.4,r=radius*(.12+spread)*(.56+.43*(j%8)/7);
+        sparkMatrix.makeScale(1.6,1.6,1.6);
+        sparkMatrix.setPosition(r*cos(a),r*(.18+.46*sin(7*a))-radius*t*t,r*sin(a));
+        sparks.setMatrixAt(j,sparkMatrix);
+      }
+      sparks.instanceMatrix.needsUpdate=true;
       b.t+=dt;
     }
     for(let j=bursts.length-1;j>=0;j--) {

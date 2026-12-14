@@ -14,8 +14,9 @@ Web game (from the repository root, Node.js 22+ and zip)
 The repository includes the four web inputs: .build/park.glb,
 .build/earl.glb, .build/ground.json and .build/maps/april.jpg. Only the
 optional art rebuild needs the original photos and Earl_Vance.blend,
-which are kept out of Git. The browser tests use Chrome, unzip and OpenSSL on
-loopback, including four browsers, separate HTTPS and WSS origins and an
+which are kept out of Git. Browser tests use Playwright's matching Chrome
+for Testing if installed, otherwise system Chrome, plus unzip and OpenSSL
+on loopback, including four browsers, separate HTTPS and WSS origins and an
 interrupted connection. They leave local traces with temporary invitations
 in .build/checks. Do not distribute that folder.
 
@@ -85,7 +86,7 @@ The two bake steps sample this motion into a 229-frame Blender performance.
 Run them once after each park rebuild on the newly generated .blend.
 rooms.mjs receives control inputs over /play. world.mjs owns hits,
 respawns, vehicle contacts, item availability and Flux pads. Pickup sites
-are fixed across builds of the same protocol; only their cooldowns and
-active pads need to travel with the room snapshots.
+are fixed across builds of the same protocol. Room snapshots include
+ammo, pickup cooldowns, active pads and pouches, and car condition.
 The client never selects an authoritative score or player position. No
 remote art, tracking, account system or persistent user data is required.

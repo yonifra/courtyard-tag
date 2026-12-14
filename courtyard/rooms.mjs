@@ -62,6 +62,7 @@ export function gameServer({level,html,publicOrigin:site,hostCode}) {
   function leave(room,id,now) {
     room.world.players=room.world.players.filter(p=>p.id!==id);
     room.world.traps=room.world.traps.filter(t=>t.owner!==id);
+    room.world.booms=room.world.booms.filter(b=>b.owner!==id);
     room.clients.delete(id);
     room.inputs.delete(id);
     if(!room.clients.size)room.emptySince=now;
@@ -171,7 +172,8 @@ export function gameServer({level,html,publicOrigin:site,hostCode}) {
         const i=msg.input;
         if (!validInput(i))return reject(socket,'INPUT','Bad movement message.');
         const prev=room.inputs.get(player.id);
-        room.inputs.set(player.id,{...i,jump:prev.jump||i.jump,tap:prev.tap||i.tap,use:prev.use||i.use,trap:prev.trap||i.trap});
+        room.inputs.set(player.id,{...i,jump:prev.jump||i.jump,tap:prev.tap||i.tap,use:prev.use||i.use,
+          trap:prev.trap||i.trap,toss:prev.toss||i.toss});
         room.clients.get(player.id).lastInput=now;
       } else if (msg.type==='restart') {
         if (!room.world.done || room.world.players[0]!==player)

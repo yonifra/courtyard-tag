@@ -102,7 +102,7 @@ export function bindMotion(avatar) {
   const hip=joints.Pelvis.node,hipRest=hip.position.clone();
   const rest=Object.entries(joints);
 
-  function pose(p,area,age=1) {
+  function pose(p,area,age=1,tossAge=1) {
     const speed=hypot(p.vx,p.vy),ground=1-ease(p.air),air=1-ground;
     const cx=cos(p.heading),sx=sin(p.heading);
     const moving=max(.23,p.speed);
@@ -117,6 +117,7 @@ export function bindMotion(avatar) {
     const wind=arc(p.draw,.055,.82);
     const extension=arc(p.draw,.31,.96);
     const kick=accent(age)*aim;
+    const toss=pulseShape(tossAge,.13,.48);
     const landing=pulseShape(.25-p.land,.052,.25);
     const follow=clamp(Math.atan2(sin(p.yaw-p.heading),cos(p.yaw-p.heading)),-.58,.58);
     const cycle=phase-stance*PI;
@@ -148,7 +149,7 @@ export function bindMotion(avatar) {
     const action=1-aim*.69;
     const pitch=.031*walk+.176*run*walk*forward*action+.094*drive+.134*landing+.095*aim
       -.28*p.pitch*aim-.067*kick+.016*walk*sin(2*cycle);
-    rotation.Chest=rotate(pitch,-(.139+.068*run)*twist*action-.062*turn-.184*aim-.38*follow*aim,
+    rotation.Chest=rotate(pitch+.082*toss,-(.139+.068*run)*twist*action-.062*turn-.184*aim-.38*follow*aim+.18*toss,
       -.041*shift*action+.094*turn-.077*left*walk+.028*kick);
     rotation.Head=rotate(-.61*p.pitch*aim+.047*run*walk-.013*kick+.032*landing,
       -.9*follow-.04*turn,-.013*shift+.029*turn);
@@ -175,6 +176,10 @@ export function bindMotion(avatar) {
       const ready=right?vec(-.323,1.271,.377):vec(.208,1.222,.415);
       ready.add(motion);
       wrist.lerp(ready,wind).lerp(raised,extension);
+      if(!right&&toss>0) {
+        const reach=arc(tossAge,.066,.19);
+        wrist.lerp(vec(.347,1.94-.34*reach,.08+.54*reach).add(motion),toss);
+      }
       const arm=solve(bind[upper],bind[lower],palm[side],shoulder,wrist,
         vec(s*(.35+.29*aim),-.82+.16*pump,-.93+.54*extension));
       rotation[upper]=arm.upper;

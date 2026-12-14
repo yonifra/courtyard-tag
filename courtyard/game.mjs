@@ -356,7 +356,7 @@ function errorRoom(message,code) {
 function sendControls() {
   if(mode==='online' && latest && socket?.readyState===WebSocket.OPEN && !world.done) {
     socket.send(JSON.stringify({type:'input',input}));
-    input.tap=input.jump=input.use=input.trap=false;
+    input.tap=input.jump=input.use=input.trap=input.toss=false;
     onlineFrame=performance.now();
   }
 }
@@ -400,13 +400,14 @@ function applyState(msg,joining) {
         }
         return {...p};
       }
-      for (const k of ['name','tags','slot','grounded','shieldUntil','travelUntil','away','rush','health','blaster','ammo','hasTrap'])prior[k]=p[k];
+      for (const k of ['name','tags','slot','grounded','shieldUntil','travelUntil','away','rush','health','blaster','ammo','hasTrap','hasBoom'])prior[k]=p[k];
       return prior;
     });
     for (const b of msg.bots)world.bots[b.id].tagged=b.tagged;
     world.flights=msg.flights;
     world.itemTimes=msg.itemTimes;
     world.traps=msg.traps;
+    world.booms=msg.booms.map(b=>world.booms.find(o=>o.owner===b.owner&&o.start===b.start)??{...b});
     world.done=msg.done;world.host=msg.host;world.winner=msg.winner;
   }
   latest=msg;
@@ -492,6 +493,11 @@ function networkStep(dt) {
   world.time=world.done?latest.time:Math.min(world.time+dt,latest.time+.079);
   if(latest.time-world.time>.11)world.time=latest.time;
   networkCars(latest.cars,k);
+  world.booms.forEach((bag,j)=>{
+    const next=latest.booms[j];
+    bag.landed=next.landed;
+    for(const key of ['x','y','z'])bag[key]+=(next[key]-bag[key])*(next.landed?1:k);
+  });
   for (const p of world.players) {
     const update=latest.players.find(q=>q.id===p.id);
     if(!update)continue;
@@ -520,7 +526,7 @@ function gameEvent(e) {
     if(e.zone!==me().zone)return;
     view.blast(e);
     boomSound();
-    if(e.player===id)toast('Car destroyed');
+    if(e.player===id)toast(e.source==='boom'?'ChasquiBoom!':'Car destroyed');
     return;
   }
   if(e.type==='pickup') {
@@ -528,6 +534,7 @@ function gameEvent(e) {
     chirp(480,1100,.23,.059);
     if(e.kind==='health')toast(mode==='solo'?'Shield +1':'Health restored');
     else if(e.kind==='ammo')toast('Ammo refilled');
+    else if(e.kind==='boom')toast(touch.matches?'ChasquiBoom · Tap Toss':'ChasquiBoom · G to throw');
     else if(e.kind==='trap')toast(touch.matches?'Flux ready · Tap Trap':'Flux ready · T to drop');
     else toast(e.kind==='volt'?'Volt-16 · Rapid pulses':'Nova · Heavy pulses');
   } else if(e.type==='botTag'||e.type==='damage')damageFeedback(e);
@@ -566,7 +573,7 @@ function damageFeedback(e) {
     return;
   }
   if(!to)return;
-  const source=e.source==='car'||e.source==='wreck'?'Car KO':e.source==='trap'?'Flux KO':'KO';
+  const source=e.source==='car'||e.source==='wreck'?'Car KO':e.source==='trap'?'Flux KO':e.source==='boom'?'ChasquiBoom KO':'KO';
   if(e.hit===id) {
     damageUntil=performance.now()+280;
     chirp(215,72,.235,.07);
@@ -666,6 +673,7 @@ function actionButton(key,press) {
 
 actionButton('use',interact);
 actionButton('trap',dropTrap);
+actionButton('toss',toss);
 actionButton('focus',()=>{
   touchFocus=!touchFocus;
   updateFocus();
@@ -678,6 +686,13 @@ function trigger() {
   input.touch=!!firePointer||touch.matches;
   input.fire=!!firePointer||mouseFire||keys.has('KeyF');
   if(input.touch)tipUntil=0;
+  sendControls();
+}
+
+function toss() {
+  if(!active()||!me().hasBoom||me().car>=0)return;
+  input.toss=true;
+  chirp(210,520,.17,.04);
   sendControls();
 }
 
@@ -736,6 +751,7 @@ window.addEventListener('keydown',e=>{
   if(e.code==='KeyI')showInvite();
   if(e.code==='KeyQ')interact();
   if(e.code==='KeyT')dropTrap();
+  if(e.code==='KeyG')toss();
   if(e.code==='KeyZ')updateFocus();
 });
 window.addEventListener('keyup',e=>{
@@ -912,6 +928,9 @@ function drawRadar(p) {
       radar.fillRect(x-5,y-1.6,10,3.2);radar.fillRect(x-1.6,y-5,3.2,10);
     } else if(item.kind==='ammo') {
       for(const dx of [-4,0,4])radar.fillRect(x+dx-1,y-4,2.5,8);
+    } else if(item.kind==='boom') {
+      dot(x,y,5,ITEM_COLORS.boom);
+      dot(x,y,2.4,'#ef6737');
     } else {
       radar.save();radar.translate(x,y);radar.rotate(Math.PI/4);radar.fillRect(-3,-3,6,6);radar.restore();
     }
@@ -1009,13 +1028,14 @@ function hud(now) {
   show('radar',mode!=='explore'||sky||driving);
   text('equipLabel',input.draw?'Stow':'Draw');
   show('trap',p.hasTrap&&!driving);
+  show('toss',p.hasBoom&&!driving);
   show('loadout',p.blaster!=='pulse');
   if(p.blaster!=='pulse') {
     text('loadout',BLASTERS[p.blaster].name);
     $('loadout').style.color=ITEM_COLORS[p.blaster];
   }
   if($('focus').getAttribute('aria-pressed')!==String(input.focus))$('focus').setAttribute('aria-pressed',String(input.focus));
-  const reticle=!driving && !p.respawnAt && mode!=='explore' && (touch.matches||input.draw||p.draw>.3);
+  const reticle=!driving && !p.respawnAt && mode!=='explore' && (p.hasBoom||touch.matches||input.draw||p.draw>.3);
   show('cross',reticle);
   if(reticle) {
     const hit=target(world,p,input.touch||touch.matches);

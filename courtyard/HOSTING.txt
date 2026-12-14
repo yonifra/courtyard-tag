@@ -60,6 +60,12 @@ Pink diamonds give a Flux trap. Press T or tap Trap to drop a glowing
 pad. It affects one opponent or bot and expires after 20 seconds. Only
 one of your pads can be active. In solo or Co-op use them in the park.
 
+White pouches are ChasquiBoom pickups. Look for one on the south path
+to the BX or in Sky Court. Carry one at a time. Press G or tap Toss to
+throw it toward the reticle, even with an empty blaster. The red ring
+marks its burst. It can knock out nearby rivals, tag bots and damage
+cars, but not teammates. It is separate from the pink Flux trap.
+
 Eight cars share the street loop. Follow the south path to the crossing
 for the beige 1985 Citroën BX. White cars on the radar are free. Walk up to one
 and press Q or tap Drive car. W accelerates, S reverses, A/D steer and
