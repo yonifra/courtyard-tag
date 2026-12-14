@@ -89,10 +89,11 @@ class Park {
   }
 }
 
-async function participant(t,tag,{offline=false,localTLS=false}={}) {
+async function participant(t,tag,{offline=false,localTLS=false,touch=false}={}) {
   const browser=await launch();
   t.after(()=>browser.close());
-  const context=await browser.newContext({viewport:offline?{width:1366,height:768}:{width:900,height:555},
+  const context=await browser.newContext({isMobile:touch,hasTouch:touch,
+    viewport:touch?{width:844,height:390}:offline?{width:1366,height:768}:{width:900,height:555},
     offline,ignoreHTTPSErrors:localTLS});
   await context.tracing.start({screenshots:true,snapshots:false,sources:false});
   const p=new Park(await context.newPage(),tag);
@@ -296,6 +297,47 @@ test('the unzipped private host synchronizes four separate Chrome players', {tim
     for (const p of all)assert.deepEqual(p.errors,[]);
     console.log('Versus across apartments, lift exit and re-entry reached all four browsers.');
   } finally {await Promise.all(all.map(p=>p.trace()));}
+});
+
+// AC: A player can sprint, aim and pulse with two thumbs, then release outside the button.
+// Behavior: Hold both touch pads → drag across the viewport → release and confirm the room stops firing.
+// @category: e2e
+// @dependency: full-system
+// @complexity: high
+// ROI: 10
+test('touch players steer pulses without giving up the movement pad', {timeout:120000},async t=>{
+  const p=await participant(t,'touch',{touch:true});
+  const url=await startPackage(t);
+  try {
+    await p.open(url);
+    await p.button('Create room').tap();
+    await p.join('Mobile');
+    await p.button('Enter park').tap();
+    await p.button('Pulse').tap();
+    await p.reached(()=>p.frames.length>0);
+    assert.equal(p.frames[0].kind,'bot');
+    const first=p.state.players[0];
+    const session=await p.page.context().newCDPSession(p.page);
+    const dispatch=(type,...touchPoints)=>session.send('Input.dispatchTouchEvent',{type,touchPoints});
+    const stick=await p.page.locator('#pad').boundingBox();
+    const pulse=await p.button('Pulse').boundingBox();
+    const left={id:1,x:stick.x+stick.width/2,y:stick.y+10};
+    const right={id:2,x:pulse.x+pulse.width/2,y:pulse.y+pulse.height/2};
+    await dispatch('touchStart',left,right);
+    await dispatch('touchMove',left,{...right,x:right.x-98,y:right.y-53});
+    await p.reached(()=>p.frames.length>=3);
+    const moving=p.state.players[0];
+    assert.ok(moving.speed>5 && moving.yaw<first.yaw-.25 && moving.pitch>first.pitch+.12);
+    await dispatch('touchEnd');
+    await p.reached(()=>p.state.players[0].speed<.05);
+    const stopped=p.state.time,count=p.frames.length;
+    await p.reached(()=>p.state.time>stopped+.4);
+    assert.equal(p.frames.length,count);
+    await p.resize(390,844);
+    await p.button('Pulse').tap();
+    await p.reached(()=>p.frames.length===count+1);
+    assert.deepEqual(p.errors,[]);
+  } finally {await p.trace();}
 });
 
 // AC: Vercel invitations reach the same four-player Railway room after a network interruption.

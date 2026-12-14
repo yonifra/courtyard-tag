@@ -2,7 +2,7 @@ import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone} from 'three/addons/utils/SkeletonUtils.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {areaFor,COLORS,clamp,ease,elevation,viewpoint} from './world.mjs';
+import {areaFor,COLORS,clamp,ease,elevation,RUN_SPEED,viewpoint,WALK_SPEED} from './world.mjs';
 import {accent,bindMotion,pigeonPose} from './motion.mjs';
 
 const vec=(x,y,z)=>new T.Vector3(x,z,-y);
@@ -401,11 +401,14 @@ export async function makeView(canvas,progress) {
     camera.lookAt(dir.add(camera.position));
     const zoom=ease(me.draw)*ease(me.focus);
     if(!home&&!reduced.matches) {
-      const walk=ease(me.speed/2.19)*(1-zoom)*(1-me.air);
+      const walk=ease(me.speed/WALK_SPEED)*(1-zoom)*(1-me.air);
       camera.rotateZ(-.0034*walk*sin(me.stride*2*PI)+.0016*me.turn*(1-zoom));
     }
-    camera.fov=home?53:56-5*ease(me.draw)-21*zoom
-      +(reduced.matches?0:2.4*ease((me.speed-2.3)/3.5)*(1-zoom)+1.14*accent(world.time-shotTime));
+    camera.fov=home?53:56-3*ease(me.draw)-21*zoom
+      +(reduced.matches?0:4*ease((me.speed-WALK_SPEED)/(RUN_SPEED-WALK_SPEED))*(1-zoom)+.53*accent(world.time-shotTime));
+    // Maintain shoulder clearance in portrait without shifting the reticle off the game ray.
+    if(!home && camera.aspect<.86)
+      camera.fov=Math.min(94,360/PI*Math.atan(Math.tan(camera.fov*PI/360)*.86/camera.aspect));
     camera.updateProjectionMatrix();
     for (const [id,body] of actors) if(!world.players.some(p=>p.id===id&&p.zone===me.zone)) {
       body.dispose();actors.delete(id);

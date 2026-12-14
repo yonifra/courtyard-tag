@@ -1,13 +1,15 @@
 // Coordinates are shared with Blender: x/y on the ground, z above it. Angles in radians.
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 export const CAPACITY = 4;
 export const REJOIN_GRACE_MS = 20000;
 export const STEP = 1 / 60;
 export const COLORS = ['#60ebdc', '#ffb056', '#fc7793', '#90baff'];
 export const VERSUS_GOAL = 7;
 export const WALK_SPEED = 2.19;
-export const RUN_SPEED = 5.84;
-export const DRAW_TIME = .31;
+export const RUN_SPEED = 7.2;
+const DRAW_TIME = .215;
+const QUICK_DRAW = .082;
+const PULSE_INTERVAL = .16;
 export const BIRD_FLIGHT = 4.8;
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export function ease(t) {
@@ -95,14 +97,19 @@ function obstructed(level,x,y,z,r,up) {
 }
 
 export function emptyInput(yaw=.98,pitch=-.057) {
-  return {forward:0,right:0,yaw,pitch,run:false,jump:false,draw:false,focus:false,fire:false,tap:false,use:false};
+  return {forward:0,right:0,yaw,pitch,run:false,jump:false,draw:false,focus:false,fire:false,tap:false,use:false,touch:false};
 }
 
 export function validInput(data) {
   return !!data && typeof data==='object' && !Array.isArray(data)
     && ['forward','right','yaw','pitch'].every(k=>Number.isFinite(data[k]))
     && abs(data.forward)<=1 && abs(data.right)<=1 && abs(data.yaw)<1e5 && abs(data.pitch)<=1.31
-    && ['run','jump','draw','focus','fire','tap','use'].every(k=>typeof data[k]==='boolean');
+    && ['run','jump','draw','focus','fire','tap','use','touch'].every(k=>typeof data[k]==='boolean');
+}
+
+export function drawProgress(value,input,dt) {
+  const duration=input.draw && (input.tap||input.fire) ? QUICK_DRAW : DRAW_TIME;
+  return clamp(value+(input.draw?dt:-dt)/duration,0,1);
 }
 
 function position(zone,x,y,z,yaw,pitch) {
@@ -155,7 +162,7 @@ export function gait(speed,side) {
 
 export function move(level,p,input,dt) {
   p.yaw=input.yaw; p.pitch=input.pitch;
-  p.draw=clamp(p.draw+(input.draw?1:-1)*dt/DRAW_TIME,0,1);
+  p.draw=drawProgress(p.draw,input,dt);
   p.focus=clamp(p.focus+(input.focus&&input.draw?1:-1)*dt*6,0,1);
   p.cooldown=max(0,p.cooldown-dt);
   const speed=input.focus?1.85:input.run?RUN_SPEED:WALK_SPEED;
@@ -163,7 +170,7 @@ export function move(level,p,input,dt) {
   const scale=speed/max(1,magnitude);
   const desiredX=(sin(p.yaw)*input.forward+cos(p.yaw)*input.right)*scale;
   const desiredY=(cos(p.yaw)*input.forward-sin(p.yaw)*input.right)*scale;
-  const response=1-Math.exp(-dt*(!p.grounded?6:magnitude?16:23));
+  const response=1-Math.exp(-dt*(!p.grounded?8:magnitude?22:29));
   p.vx+=(desiredX-p.vx)*response;
   p.vy+=(desiredY-p.vy)*response;
   const x0=p.x,y0=p.y;
@@ -254,9 +261,9 @@ export function viewpoint(level,p) {
   const s=sin(p.yaw),c=cos(p.yaw),vert=sin(p.pitch);
   const dir=[s*cos(p.pitch),c*cos(p.pitch),vert];
   const lift=ease(p.draw),zoom=ease(p.focus)*lift;
-  const side=.41+.32*lift+.046*zoom;
-  const range=(p.zone==='sky'?3.53-.66*lift:4.58-1.38*lift)-1.43*zoom;
-  const focus=[p.x,p.y,p.viewZ+1.86-.12*lift];
+  const side=.61+.12*lift+.046*zoom;
+  const range=(p.zone==='sky'?3.49-.38*lift:4.35-.64*lift)-1.43*zoom;
+  const focus=[p.x,p.y,p.viewZ+1.8-.06*lift];
   const arm=[-dir[0]*range+c*side,-dir[1]*range-s*side,-dir[2]*range];
   const len=hypot(...arm);
   const dist=max(.12,trace(level,focus,arm.map(v=>v/len),len,.136)-.032);
@@ -277,22 +284,31 @@ function animateDrones(world) {
 
 export const flying=(world,id)=>world.flights[id]>=0 && world.time-world.flights[id]<BIRD_FLIGHT;
 
-export function target(world,p) {
+export function target(world,p,touch=false) {
   const level=areaFor(world.level,p);
   const {eye,dir}=viewpoint(level,p);
   let distance=trace(level,eye,dir,45);
-  let picked;
+  let picked,nearby,bestOffset=Infinity;
   function consider(kind,id,x,y,z,radius) {
     const dx=x-eye[0],dy=y-eye[1],dz=z-eye[2];
     const along=dx*dir[0]+dy*dir[1]+dz*dir[2];
     if (along<.1 || along>=distance || (x-p.x)*dir[0]+(y-p.y)*dir[1]<0)return;
     const error=dx*dx+dy*dy+dz*dz-along*along;
-    if (error>(radius+min(.172,.011*along))**2)return;
+    const width=radius+min(.172,.011*along);
+    const direct=error<=width*width;
+    // Only arcade targets get a small touch margin. Never override a direct tag.
+    if(!direct && (!touch || kind==='player' || picked ||
+        error>(width+min(kind==='bird'?.23:.48,.031*along))**2 || error>=bestOffset*along*along))return;
     const c=[p.x,p.y,p.z+1.49],diff=[x-c[0],y-c[1],z-c[2]];
     const len=hypot(...diff);
     if (len>.01 && trace(level,c,diff.map(v=>v/len),len)<len-.02)return;
-    distance=along;
-    picked={kind,id,end:[x,y,z]};
+    if(direct) {
+      distance=along;
+      picked={kind,id,end:[x,y,z]};
+    } else {
+      bestOffset=error/(along*along);
+      nearby={kind,id,end:[x,y,z]};
+    }
   }
   if (p.zone==='park') {
     for(const b of world.bots)if(!b.tagged)consider('bot',b.id,b.x,b.y,b.z,.43);
@@ -303,7 +319,7 @@ export function target(world,p) {
       for(const h of [.46,1.02,1.49])consider('player',q.id,q.x,q.y,q.z+h,.32);
     }
   }
-  return picked??{kind:'miss',id:null,end:eye.map((v,i)=>v+dir[i]*distance)};
+  return picked??nearby??{kind:'miss',id:null,end:eye.map((v,i)=>v+dir[i]*distance)};
 }
 
 export function createWorld(level,mode='coop') {
@@ -345,8 +361,8 @@ export function tick(world,inputs,dt=STEP) {
     if (!input.draw) input.tap=false;
     if (p.draw<1 || p.cooldown>0 || !(input.tap||input.fire))continue;
     input.tap=false;
-    p.cooldown=.285;
-    const hit=target(world,p);
+    p.cooldown=PULSE_INTERVAL;
+    const hit=target(world,p,input.touch);
     events.push({type:'pulse',round:world.round,player:p.id,zone:p.zone,kind:hit.kind,
       hit:hit.id,end:hit.end,time:world.time});
     if (hit.kind==='bird') {

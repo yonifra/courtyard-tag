@@ -1,6 +1,6 @@
 import ground from './.build/ground.json';
-import {addPlayer, areaFor, CAPACITY, clamp, COLORS, createWorld, doorAt, emptyInput, levelFrom,
-  PROTOCOL, REJOIN_GRACE_MS, restart, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL} from './world.mjs';
+import {addPlayer, areaFor, CAPACITY, clamp, COLORS, createWorld, doorAt, drawProgress, ease, emptyInput, levelFrom,
+  PROTOCOL, REJOIN_GRACE_MS, restart, RUN_SPEED, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
 import {makeView} from './view.mjs';
 
 const $=id=>document.getElementById(id);
@@ -20,7 +20,7 @@ const radar=$('radar').getContext('2d');
 let view,world,mode='menu',panel='',id='solo',socket,latest,previousRound=0;
 let rejoin,retryTimer,rejoinUntil;
 let input=emptyInput(),pending=0,lookPointer,walkPointer,padX=0,padY=0;
-let mouseFire=false,touchFire=false,onlineFrame=0,tipUntil=0,hitUntil=0,noticeUntil=0;
+let mouseFire=false,firePointer,onlineFrame=0,tipUntil=0,hitUntil=0,noticeUntil=0;
 let roster='',inviteLink='',sound=true,audio=null,locked=false;
 let footstep=0,previousZone='',seenDone=false,finishTime=0;
 const me=()=>world.players.find(p=>p.id===id);
@@ -85,8 +85,10 @@ function feedback(p) {
 function neutral() {
   keys.clear();
   padX=padY=0;
-  lookPointer=walkPointer=null;
-  mouseFire=touchFire=false;
+  lookPointer=walkPointer=firePointer=null;
+  mouseFire=false;
+  $('fire').classList.remove('held');
+  $('pad').classList.remove('sprint');
   input={...emptyInput(input.yaw,input.pitch),draw:input.draw};
   $('pad').firstElementChild.style.transform='';
   sendControls();
@@ -387,9 +389,13 @@ function networkStep(dt) {
   for (const p of world.players) {
     const update=latest.players.find(q=>q.id===p.id);
     if(!update)continue;
-    for(const a of ['x','y','z','viewZ','vx','vy','vz','air','turn','land','draw','focus','stride','speed','heading','pitch','yaw'])
+    for(const a of ['x','y','z','viewZ','vx','vy','vz','air','turn','land','focus','stride','speed','heading','pitch','yaw'])
       p[a]+=(update[a]-p[a])*k;
-    if (p.id===id) {p.pitch=input.pitch;p.yaw=input.yaw;}
+    if (p.id===id) {
+      p.pitch=input.pitch;p.yaw=input.yaw;
+      // Pose the local hands immediately; the server alone awards tags.
+      p.draw=drawProgress(p.draw,input,dt);
+    } else p.draw+=(update.draw-p.draw)*k;
   }
   for(const b of world.bots) {
     const update=latest.bots[b.id];
@@ -474,6 +480,9 @@ function equip() {
 function trigger() {
   if(!active()||mode==='explore')return;
   input.draw=true;input.tap=true;
+  input.touch=!!firePointer||touch.matches;
+  input.fire=!!firePointer||mouseFire||keys.has('KeyF');
+  if(input.touch)tipUntil=0;
   sendControls();
 }
 
@@ -544,9 +553,11 @@ canvas.addEventListener('pointerdown',e=>{
 });
 window.addEventListener('pointermove',e=>{
   if(!active())return;
-  if(e.pointerId===lookPointer?.id) {
-    look(e.clientX-lookPointer.x,e.clientY-lookPointer.y,.0052);
-    lookPointer.x=e.clientX;lookPointer.y=e.clientY;
+  const pointer=e.pointerId===firePointer?.id?firePointer:lookPointer;
+  if(pointer && e.pointerId===pointer.id) {
+    const turning=pointer===firePointer ? .0048 : .0064;
+    look(e.clientX-pointer.x,e.clientY-pointer.y,turning);
+    pointer.x=e.clientX;pointer.y=e.clientY;
   } else if(e.pointerType==='mouse'&&(locked||(e.buttons&&e.target===canvas))) {
     look(e.movementX,e.movementY,input.focus?.0015:.00268);
   }
@@ -554,35 +565,60 @@ window.addEventListener('pointermove',e=>{
 function stick(e) {
   const box=$('pad').getBoundingClientRect();
   const x=e.clientX-box.x-box.width/2,y=e.clientY-box.y-box.height/2;
-  const len=Math.max(33,Math.hypot(x,y));
-  padX=x/len;padY=-y/len;
+  const len=Math.hypot(x,y);
+  const pressure=clamp((len-4)/(box.width*.29),0,1);
+  padX=x/Math.max(len,1)*pressure;padY=-y/Math.max(len,1)*pressure;
+  $('pad').classList.toggle('sprint',pressure>.68);
   $('pad').firstElementChild.style.transform=`translate(${padX*32}px,${-padY*32}px)`;
 }
 $('pad').onpointerdown=e=>{
+  if(!active()||walkPointer!=null)return;
   walkPointer=e.pointerId;$('pad').setPointerCapture(e.pointerId);stick(e);
+  readControls(0,true);
 };
 $('pad').onpointermove=e=>{if(walkPointer===e.pointerId)stick(e);};
 $('fire').onpointerdown=e=>{
-  $('fire').setPointerCapture(e.pointerId);touchFire=true;trigger();
+  if(!active()||firePointer)return;
+  $('fire').setPointerCapture(e.pointerId);
+  firePointer={id:e.pointerId,x:e.clientX,y:e.clientY};
+  $('fire').classList.add('held');
+  trigger();
 };
-$('jump').onpointerdown=()=>{input.jump=true;};
+$('fire').onclick=e=>{if(e.detail===0 && !e.pointerType)trigger();};
+function jump() {
+  if(!active())return;
+  input.jump=true;sendControls();
+}
+$('jump').onpointerdown=jump;
+$('jump').onclick=e=>{if(e.detail===0 && !e.pointerType)jump();};
 function lift(e) {
   if(e.pointerId===lookPointer?.id)lookPointer=null;
-  if(e.pointerId===walkPointer){padX=padY=0;walkPointer=null;$('pad').firstElementChild.style.transform='';}
-  if(e.target===$('fire'))touchFire=false;
+  const stickUp=e.pointerId===walkPointer,fireUp=e.pointerId===firePointer?.id;
+  if(stickUp){
+    padX=padY=0;walkPointer=null;
+    $('pad').firstElementChild.style.transform='';
+    $('pad').classList.remove('sprint');
+  }
+  if(fireUp){firePointer=null;$('fire').classList.remove('held');}
   if(e.pointerType==='mouse'&&e.button===0)mouseFire=false;
   if(e.button===2)input.focus=false;
+  if((stickUp||fireUp)&&active())readControls(0,true);
 }
 window.addEventListener('pointerup',lift);
 window.addEventListener('pointercancel',lift);
-function readControls(dt) {
+window.addEventListener('lostpointercapture',lift);
+function readControls(dt,immediate=false) {
   const axis=(plus,minus)=>Number(keys.has(plus))-Number(keys.has(minus));
   look(axis('ArrowRight','ArrowLeft'),axis('ArrowDown','ArrowUp')*.62,dt*(input.focus?.67:1.8));
-  input.forward=clamp(axis('KeyW','KeyS')+padY,-1,1);
-  input.right=clamp(axis('KeyD','KeyA')+padX,-1,1);
-  input.run=keys.has('ShiftLeft')||keys.has('ShiftRight')||Math.hypot(padX,padY)>.94;
-  input.fire=input.draw&&(mouseFire||touchFire||keys.has('KeyF'));
-  if(mode==='online'&&performance.now()-onlineFrame>32)sendControls();
+  const pressure=Math.hypot(padX,padY);
+  // Remap the outer half to a continuous walk-to-sprint range instead of an on/off switch.
+  const gain=pressure<=.5?2:(WALK_SPEED+(RUN_SPEED-WALK_SPEED)*ease(2*pressure-1))/(RUN_SPEED*pressure);
+  input.forward=clamp(axis('KeyW','KeyS')+padY*gain,-1,1);
+  input.right=clamp(axis('KeyD','KeyA')+padX*gain,-1,1);
+  input.run=keys.has('ShiftLeft')||keys.has('ShiftRight')||pressure>.5;
+  input.touch=!!firePointer||touch.matches;
+  input.fire=input.draw&&(mouseFire||!!firePointer||keys.has('KeyF'));
+  if(mode==='online'&&(immediate||performance.now()-onlineFrame>32))sendControls();
 }
 
 function dot(x,y,r,color) {
@@ -650,16 +686,19 @@ function hud(now) {
   show('use',atDoor);
   show('radar',mode!=='explore'||sky);
   text('equipLabel',input.draw?'Stow':'Draw');
-  show('cross',p.draw>.3);
-  if(p.draw>.3) {
-    const hit=target(world,p);
+  const reticle=mode!=='explore' && (touch.matches||input.draw||p.draw>.3);
+  show('cross',reticle);
+  if(reticle) {
+    const hit=target(world,p,input.touch||touch.matches);
+    $('cross').classList.toggle('ready',!input.draw);
     $('cross').classList.toggle('locked',hit.id!==null);
     $('cross').classList.toggle('bird',hit.kind==='bird');
   }
   show('hit',now<hitUntil);
   const waiting=versus&&world.players.length<2;
-  show('tip',now<tipUntil||waiting||sky&&!versus||!sky&&versus);
-  text('tip',waiting?'Invite a friend to start  ·  I':sky&&!versus?'Q at any lift to return to the park':
+  show('tip',now<tipUntil||waiting||!touch.matches&&(sky!==versus));
+  text('tip',touch.matches?(waiting?'Invite a friend to start':mode==='explore'?'Push farther to sprint':'Hold and drag the gold button to aim and tag'):
+    waiting?'Invite a friend to start  ·  I':sky&&!versus?'Q at any lift to return to the park':
     !sky&&versus?'Light-tag friends in Sky Court  ·  Q at a mint lift':
     mode==='explore'?'WASD  Move   ·   Shift  Run   ·   Space  Jump   ·   Q  Lift':
     input.draw?'Click / F  Pulse   ·   Right click  Focus   ·   P  Menu':'WASD  Move   ·   E  Draw   ·   Q  Lift   ·   P  Menu');

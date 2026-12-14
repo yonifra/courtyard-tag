@@ -37,8 +37,8 @@ test('paths, mound, stairs, landing, solid walls and access ramp share the walk 
   assert.ok(p.y> -11.77*1.4);
 });
 
-// AC: An arcade tag must be drawn first, have line of sight and count once.
-// Behavior: Press pulse → hit an unobstructed drone → update the shared tally once.
+// AC: A quick tap tags within 100 ms, still requires a clear view, and counts once.
+// Behavior: Tap from stowed → finish the quick draw → hit an unobstructed drone.
 // @category: core-functionality
 // @dependency: shared simulation
 // @complexity: medium
@@ -47,16 +47,36 @@ test('draw, tag, and obstruction are resolved by the simulation',()=>{
   const w=createWorld(level),p=addPlayer(w,'p','Earl');
   const input={...emptyInput(),draw:true,tap:true};
   const inputs=new Map([[p.id,input]]);
-  for(let i=0;i<10;i++)assert.equal(tick(w,inputs).length,0);
+  assert.equal(tick(w,inputs).length,0);
   const hits=[];
-  for(let i=0;i<10;i++)hits.push(...tick(w,inputs));
+  for(let i=0;i<30;i++)hits.push(...tick(w,inputs));
   assert.equal(hits.length,1);
+  assert.ok(hits[0].time<=.1);
   assert.equal(hits[0].hit,0);
   assert.equal(p.tags,1);
   assert.equal(target(w,p).id,null);
   const wall=levelFrom({...ground,blocks:[[9.8,-5.6,.2,3,0,5,-1]]});
   w.bots[0].tagged=false;
   assert.equal(target({...w,level:wall},p).id,null);
+  assert.equal(target({...w,level:wall},p,true).id,null);
+});
+
+// AC: Touch forgives near misses on bots; lifting off ends a sustained stream immediately.
+// Behavior: Hold slightly off center → tag and repeat → release and stop.
+// @category: core-functionality
+// @dependency: shared simulation
+// @complexity: medium
+// ROI: 9
+test('touch pulses repeat at arcade pace without continuing on release',()=>{
+  const w=createWorld(level),p=addPlayer(w,'p','Earl');
+  const input={...emptyInput(1.06),draw:true,touch:true,fire:true};
+  const inputs=new Map([[p.id,input]]),events=[];
+  for(let j=0;j<60;j++)events.push(...tick(w,inputs));
+  assert.equal(events[0].kind,'bot');
+  assert.ok(events.length>=5&&events.length<=7);
+  input.fire=false;
+  for(let j=0;j<30;j++)assert.deepEqual(tick(w,inputs),[]);
+  assert.equal(p.tags,1);
 });
 
 // AC: Tagging a pigeon starts a flight without taking a bot objective.
