@@ -584,6 +584,7 @@ test('touch driving swaps pulse for a working brake and restores walking on exit
     await p.reached(()=>p.state.players[0].car>=0);
     const index=p.state.players[0].car,car=()=>p.state.cars[index],heading=car().yaw;
     await p.button('Brake').waitFor();
+    await p.page.getByText('1985 Citroën BX',{exact:true}).waitFor({timeout:4000});
     assert.equal(await p.button('Pulse').count(),0);
     const brake=await p.button('Brake').boundingBox();
     await dispatch('touchStart',left);

@@ -90,13 +90,15 @@ function placePark(scene,gltf) {
   const finish={vertexColors:true,side:T.DoubleSide,envMap:scene.background,combine:T.MixOperation};
   const enamel=new T.MeshPhongMaterial({...finish,specular:0x545454,shininess:58,reflectivity:.075});
   const glass=new T.MeshPhongMaterial({...finish,specular:0x475665,shininess:96,reflectivity:.24});
+  const tint=new T.MeshPhongMaterial({...finish,specular:0x526576,shininess:75,reflectivity:.28,
+    transparent:true,opacity:.56,depthWrite:false,forceSinglePass:true});
   const wheels=new T.MeshPhongMaterial({vertexColors:true,side:T.DoubleSide,shininess:21});
   const cars=vehicles.map(root=>{
     const tires=[],tail=new T.MeshBasicMaterial({vertexColors:true});
     for(const part of root.children) {
       const name=part.userData.piece;
       if(name==='tail')part.material=tail;
-      else if(name==='glass')part.material=glass;
+      else if(name==='glass')part.material=part.material.name.endsWith('tinted glass')?tint:glass;
       else if(name==='body')part.material=part.material.name.endsWith('coachwork')?enamel:wheels;
       else {
         tires.push({part,front:name.startsWith('front')});
@@ -116,7 +118,7 @@ function placePark(scene,gltf) {
       root.position.set(car.x,car.z+.008,-car.y);
       root.rotation.set(car.tilt,-car.yaw,car.bank,'YXZ');
       for(const {part,front} of tires)
-        part.rotation.set(-car.travel/.338,front?-car.steer*.475:0,0,'YXZ');
+        part.rotation.set(-car.travel/part.position.y,front?-car.steer*.475:0,0,'YXZ');
       const occupied=world.players.some(p=>p.car===id);
       tail.color.setScalar(occupied?(Math.abs(car.speed)<.3?2.4:1):.42);
     }

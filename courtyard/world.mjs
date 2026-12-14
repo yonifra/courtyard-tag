@@ -576,8 +576,10 @@ export function target(world,p,touch=false) {
   return picked??nearby??{kind:'miss',id:null,end:eye.map((v,i)=>v+dir[i]*distance)};
 }
 
-function parkedCar([x,y,yaw]) {
-  return {...orient([x,y,.95,2.22,-yaw,1.54,0]),yaw,z:0,tilt:0,bank:0,speed:0,steer:0,travel:0};
+const standardCar={width:1.9,length:4.44,height:1.54,front:[.8,1.36],rear:[.8,-1.36]};
+function parkedCar([x,y,yaw,model=standardCar]) {
+  return {...orient([x,y,model.width/2,model.length/2,-yaw,model.height,0]),model,
+    yaw,z:0,tilt:0,bank:0,speed:0,steer:0,travel:0};
 }
 
 // Cars are also the moving collision boxes used by walking, the camera and light tags.
@@ -585,7 +587,7 @@ export function alignCar(car) {
   car.c=cos(car.yaw);car.s=-sin(car.yaw);
   const slope=car.d*abs(sin(car.tilt))+car.w*abs(sin(car.bank));
   car.bottom=car.z-slope;
-  car.top=car.z+1.54+slope;
+  car.top=car.z+car.model.height+slope;
 }
 
 function clearDoor(level,car,x,y,z) {
@@ -667,15 +669,16 @@ function rideHeight(level,x,y) {
 
 function canDrive(level,car,next,dt) {
   const {x,y,c,s,w,d}=next;
-  const [left,near,right,far]=level.bounds,rx=w*abs(c)+d*abs(s),ry=w*abs(s)+d*abs(c);
-  if(x-rx<left||x+rx>right||y-ry<near||y+ry>far)return false;
+  const [left,near,right,far]=level.bounds,extentX=w*abs(c)+d*abs(s),extentY=w*abs(s)+d*abs(c);
+  if(x-extentX<left||x+extentX>right||y-extentY<near||y+extentY>far)return false;
   const wheel=(a,b)=>rideHeight(level,x+c*a-s*b,y+s*a+c*b);
-  const fl=wheel(-.8,1.36),fr=wheel(.8,1.36),rl=wheel(-.8,-1.36),rr=wheel(.8,-1.36);
+  const {front:[fx,fy],rear:[rx,ry]}=car.model;
+  const fl=wheel(-fx,fy),fr=wheel(fx,fy),rl=wheel(-rx,ry),rr=wheel(rx,ry);
   const front=(fl+fr)/2,rear=(rl+rr)/2;
   const height=max((front+rear)/2,rideHeight(level,x,y)-.07);
   next.z+=clamp(height-car.z,-dt*6,dt*6);
-  next.tilt+=clamp(atan2(front-rear,2.72)-car.tilt,-dt*2,dt*2);
-  const bank=clamp(atan2(fr+rr-fl-rl,3.2),-.35,.35);
+  next.tilt+=clamp(atan2(front-rear,fy-ry)-car.tilt,-dt*2,dt*2);
+  const bank=clamp(atan2(fr+rr-fl-rl,2*(fx+rx)),-.35,.35);
   next.bank+=clamp(bank-car.bank,-dt*2,dt*2);
   alignCar(next);
   return !level.blocks.some(o=>o!==car && !o.rideable && next.top>=o.bottom && next.bottom<=o.top && overlapsBox(next,o))

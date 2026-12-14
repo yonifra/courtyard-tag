@@ -87,6 +87,11 @@ def material(key):
     bs.inputs['Roughness'].default_value=(.23 if key in ('glazing','coachwork') else .46 if key in metals else .88)
     bs.inputs['Metallic'].default_value=.39 if key in metals else .18 if key=='glazing' else 0.
     bs.inputs['Specular IOR Level'].default_value=.22
+    if key=='tinted glass':
+        bs.inputs['Roughness'].default_value=.15
+        bs.inputs['Alpha'].default_value=.52
+        bs.inputs['Specular IOR Level'].default_value=.58
+        m.surface_render_method='DITHERED'
     tint=n.new('ShaderNodeVertexColor')
     tint.location=(-650,300)
     tint.layer_name='Patina'
@@ -846,7 +851,7 @@ def moving_part(owner,root,name,pivot=(0,0,0)):
         ob.parent=root
 
 
-def coachwork(sections,color,mat='coachwork'):
+def coachwork(sections,color,mat='coachwork',soft=True):
     # Cross sections run from boot to nose, counterclockwise in the X/Z plane.
     n=len(sections[0])
     pts=[p for section in sections for p in section]
@@ -855,7 +860,7 @@ def coachwork(sections,color,mat='coachwork'):
         for i in range(n):
             a,b=k+i,k+(i+1)%n
             faces.append((a,a+n,b+n,b))
-    geo(pts,faces,color,mat,soft=True)
+    geo(pts,faces,color,mat,soft=soft)
     geo(sections[0],[tuple(range(n))],color,mat)
     geo(sections[-1],[tuple(reversed(range(n)))],color,mat)
 
@@ -882,17 +887,22 @@ def wheel(root,side,end,spokes):
         disc(.151,.154,.034,'303741')
 
 
-def car(x,y,angle,shade,wagon=False):
+def car_root(x,y,angle,name):
     index=len(nav['cars'])
     home=world((x,y,.008))
     nav['cars'].append([round(home.x,5),round(home.y,5),-angle])
-    root=bpy.data.objects.new(('Estate' if wagon else 'Fastback')+f' {index+1:02}',None)
+    root=bpy.data.objects.new(name+f' {index+1:02}',None)
     circuit.objects.link(root)
     root.location=home
     root.rotation_euler.z=angle
     root.empty_display_size=.1
     root['carIndex']=index
     park_meshes.append(root)
+    return root
+
+
+def car(x,y,angle,shade,wagon=False):
+    root=car_root(x,y,angle,'Estate' if wagon else 'Fastback')
     trim='202730'
     alloy='C1CCCE'
     roof=1.544 if wagon else 1.436
@@ -978,6 +988,256 @@ def car(x,y,angle,shade,wagon=False):
         box((0,rear-.018,1.003),(.413,.038,.023),'F53937')
     for side in [-1,1]:
         for end in [-1,1]:wheel(root,side,end,6 if wagon else 5)
+
+
+def bx_wheel(root,side,front,axle):
+    x,y,z=side*axle[0],axle[1],.297
+    name=('front' if front else 'rear')+('Right' if side>0 else 'Left')
+    with moving_part(circuit,root,name,(x,y,z)):
+        def disc(a,b,r,color,r2=None):
+            pipe((x+a*side,y,z),(x+b*side,y,z),r,color,sides=40,end=r2)
+        # Rounded shoulders, fine grooves, rolled rim and the twelve recessed oval vents.
+        profile=[(-.076,.244),(-.079,.269),(-.064,.29),(-.051,.297),(-.03,.297),
+                 (-.028,.292),(-.024,.297),(.021,.297),(.024,.292),(.027,.297),
+                 (.054,.297),(.071,.287),(.08,.268),(.084,.229),(.081,.205),(.084,.198)]
+        pts=[(x+side*d,y+r*cos(tau*j/48),z+r*sin(tau*j/48)) for d,r in profile for j in range(48)]
+        faces=[]
+        for k in range(0,len(pts)-48,48):
+            for j in range(48):
+                a,b=k+j,k+(j+1)%48
+                faces.append((a,b,b+48,a+48)[::side])
+        geo(pts,faces,'24282D',soft=True)
+        disc(-.076,.074,.244,'202328',.205)
+        disc(.079,.085,.202,'3D424A',.194)
+        disc(.085,.093,.193,'B6BDC2',.186)
+        disc(.093,.097,.186,'D2D5D6',.175)
+        disc(.097,.103,.111,'BFC6CD',.098)
+        disc(.103,.107,.052,'D6D9DA',.047)
+        for count,dist,length,width,depth in [(12,.143,.037,.022,.097),(4,.072,.015,.014,.103)]:
+            for j in range(count):
+                a=tau*(j+.05)/count
+                outline=[]
+                for i in range(14):
+                    u0=dist+length*cos(tau*i/14)
+                    v=width*sin(tau*i/14)
+                    outline.append((u0*cos(a)-v*sin(a),u0*sin(a)+v*cos(a)))
+                for lift,scale,shade in [(.0007,1.08,'8E979F'),(.0016,.94,'303439')]:
+                    pts=[(x+side*(depth+lift),y+dist*cos(a)*(1-scale)+dy*scale,
+                          z+dist*sin(a)*(1-scale)+dz*scale) for dy,dz in outline]
+                    geo(pts,[tuple(range(14))[::side]],shade)
+        for h in [-.008,.004]:
+            for t in [-1,1]:
+                beam((x+.109*side,y+.017*t,z+h),(x+.109*side,y,z+.009+h),.005,.005,'656D74')
+
+
+def bx_plate(end,y,z):
+    box((0,y,z),(.544,.014,.124),'292D35')
+    box((0,y+end*.01,z),(.526,.009,.111),'E7EBE9')
+    for s in [-1,1]:
+        box((s*.24,y+end*.017,z),(.042,.006,.109),'244C88')
+        box((s*.24,y+end*.021,z+.007),(.017,.004,.025),'CDD4E9')
+    # Fictional registration in the same narrow, blue-ended plate format as the reference.
+    strokes={'B':['741','12364','46987'],'X':['19','37'],'-':['46'],'1':['428','79'],
+             '9':['9632146'],'8':['123698741','46'],'5':['32146987']}
+    for j,ch in enumerate('BX-1985'):
+        for path in strokes[ch]:
+            def point(d):
+                row,col=divmod(int(d)-1,3)
+                return ((.06*(j-3)+.019*(col-1))*-end,y+end*.019,z+.038*(1-row))
+            for a,b in zip(path,path[1:]):beam(point(a),point(b),.008,.009,'172439')
+
+
+def bx_cabin(root,paint):
+    trim='1B2027'
+    # A single sloping plane for each flank keeps the window rubbers flush with the glass.
+    def side_point(s,y,z,inset=0):
+        return (s*(.805-(z-.875)*.435-inset),y,z)
+    def glass_point(end,u,t):
+        if end>0:
+            return (u*(.746-.154*t),.974-.662*t+.036*(1-u*u),.906+.408*t+.016*(1-u*u))
+        return (u*(.738-.14*t),-2.003+.972*t-.018*(1-u*u),.95+.368*t+.014*(1-u*u))
+    windows=[
+        [(-.078,.887),(.856,.871),(.28,1.302),(.196,1.311),(-.012,1.311)],
+        [(-1.047,.909),(-.188,.89),(-.118,1.31),(-.846,1.306),(-.965,1.271)],
+        [(-1.788,.982),(-1.093,.91),(-1.003,1.251),(-1.206,1.224)]]
+    with moving_part(circuit,root,'glass'):
+        for s in [-1,1]:
+            for j,outline in enumerate(windows):
+                pts=[side_point(s,y,z,.003) for y,z in outline]
+                geo(pts,[tuple(range(len(pts)))[::s]],'354854' if j!=2 else '18232F','tinted glass')
+            rows=5
+            pts=[glass_point(s,j/8,i/rows) for i in range(rows+1) for j in range(-8,9)]
+            faces=[(k,k+17,k+18,k+1)[::s] for k in range(rows*17) if k%17!=16]
+            geo(pts,faces,'536F8B' if s>0 else '2C414F','tinted glass',soft=True)
+    with moving_part(circuit,root,'body'):
+        roof=[]
+        for y,h,w in [(-1.096,1.317,.597),(-1.025,1.344,.619),(-.82,1.353,.626),
+                      (-.32,1.36,.626),(.198,1.352,.622),(.313,1.338,.607),(.347,1.321,.601)]:
+            roof.append([(-w,y,h-.028),(w,y,h-.028),(w-.01,y,h-.01),(.45,y,h-.002),
+                         (0,y,h),(-.45,y,h-.002),(.01-w,y,h-.01)])
+        coachwork(roof,paint)
+        for s in [-1,1]:
+            for outline in windows:
+                pts=[side_point(s,y,z) for y,z in outline]
+                for a,b in zip(pts,pts[1:]+pts[:1]):beam(a,b,.023,.022,trim)
+            for shape,col in [
+                ([(-.204,.88),(-.065,.88),(.004,1.32),(-.134,1.32)],trim),
+                ([(.847,.862),(.944,.86),(.344,1.321),(.27,1.32)],paint),
+                ([(-2.039,.926),(-1.797,.894),(-1.754,.987),(-1.199,1.218),(-.95,1.26),
+                  (-.81,1.313),(-1.078,1.332)],paint),
+                ([(-1.106,.903),(-1.033,.9),(-.933,1.295),(-1.085,1.258)],trim),
+                ([(-1.816,.9),(-1.063,.902),(-1.094,.934),(-1.776,.988)],trim),
+                ([(.61,.869),(.873,.852),(.721,.99)],trim)]:
+                geo([side_point(s,y,z) for y,z in shape],[tuple(range(len(shape)))[::s]],col,'coachwork' if col==paint else 'paint')
+            beam(side_point(s,-1.023,1.313),side_point(s,.312,1.317),.036,.034,paint,'coachwork')
+            beam(side_point(s,-1.996,.928),side_point(s,-1.073,1.316),.05,.049,paint,'coachwork')
+            beam(side_point(s,.919,.872),side_point(s,.317,1.317),.045,.048,paint,'coachwork')
+            for end in [-1,1]:
+                for t in [0,1]:
+                    a=glass_point(end,s,t)
+                    b=side_point(s,a[1],a[2])
+                    beam(a,b,.055,.04,paint,'coachwork')
+                a,b=glass_point(end,s,0),glass_point(end,s,1)
+                beam(a,b,.026,.023,trim)
+                beam(V(a)+X*s*.026,V(b)+X*s*.026,.054,.038,paint,'coachwork')
+                for t in [0,1]:
+                    for i in range(8):
+                        beam(glass_point(end,s*i/8,t),glass_point(end,s*(i+1)/8,t),.019,.015,trim)
+            for j in range(5):
+                h=.872+.014*j
+                beam((.83*s,-1.811,h),(.842*s,-1.481,h-.012),.009,.006,'5F6060')
+            # Grey mirror caps, dark boots and the small fixed front triangles.
+            beam((.777*s,.758,.913),(.889*s,.719,.941),.071,.057,trim)
+            box((s*.903,.71,.952),(.19,.088,.092),trim)
+            cap=[]
+            for t,w,h in [(.717,.1,.051),(.755,.096,.048),(.775,.081,.037),(.78,.065,.028)]:
+                cap.append([(s*.903+u,t,.962+v) for u,v in [(-w+.019,-h),(w-.018,-h),(w,-h+.015),
+                            (w,h-.016),(w-.018,h),(-w+.019,h),(-w,h-.014),(-w,-h+.019)]])
+            coachwork(cap,'868E9B',mat='paint')
+            box((s*.903,.661,.961),(.17,.01,.083),'93A7B5')
+            for y in [.09,-.865]:
+                box((s*.352,y,.522),(.515,.425,.128),'4C4A49')
+                box((s*.352,y-.171,.793),(.494,.149,.52),'524F4B',axes=(X,Y*.98+Z*.2,Z*.98-Y*.2))
+                for dx in [-.067,.067]:
+                    pipe((s*.352+dx,y-.223,1.01),(s*.352+dx,y-.223,1.108),.011,'868883')
+                oval((s*.352,y-.228,1.121),(.148,.067,.097),'79756E',n=14)
+        box((0,.731,.91),(1.46,.364,.072),'232831')
+        box((0,-.751,.909),(1.52,2.485,.039),'323236')
+        box((0,.37,1.24),(.218,.043,.061),trim)
+        steering=[V((.35+.161*cos(tau*i/20),.504+.058*sin(tau*i/20),.932+.134*sin(tau*i/20))) for i in range(20)]
+        for a,b in zip(steering,steering[1:]+steering[:1]):pipe(a,b,.014,'252831',sides=7)
+        beam(steering[14],(.35,.504,.938),.054,.038,trim)
+        for end in [-1,1]:
+            blade=[V(glass_point(end,i/10,.082+.032*sin(i*.38)))+Y*end*.009 for i in range(-2,10)]
+            for a,b in zip(blade,blade[1:]):beam(a,b,.015,.013,trim)
+            beam(glass_point(end,-.14,0),blade[7],.015,.018,trim)
+        for i in range(2):
+            box(V(glass_point(1,.81+i*.093,.154))+Y*.008,(.06,.009,.044),'AFD3DF')
+        for j in range(7):
+            a=V((0,.246-.061*j,1.346+.024*j-.0015*j*j))
+            b=V((0,.246-.061*(j+1),1.346+.024*(j+1)-.0015*(j+1)**2))
+            pipe(a,b,.0045,trim,sides=6)
+
+
+def bx1985(x,y,angle):
+    model='1985 Citroën BX'
+    root=car_root(x,y,angle,model)
+    front,rear=(.71,1.343),(.682,-1.312)
+    nav['cars'][-1].append(dict(name=model,width=1.68,length=4.23,height=1.36,front=front,rear=rear))
+    root['model']=model
+    paint='EAE1CE'
+    trim='252931'
+    # The rear cutout only exposes the bottom of the wheel; the front has a flat, flared brow.
+    profile=[(-2.048,.344),(-1.821,.25),(-1.739,.245),(-1.68,.408),(-1.579,.448),
+             (-1.163,.448),(-1.078,.433),(-.968,.39),(-.779,.245),(-.128,.263),
+             (.906,.285),(.971,.29),(.992,.517),(1.018,.606),(1.065,.647),
+             (1.143,.662),(1.528,.659),(1.6,.637),(1.654,.594),(1.855,.29),
+             (1.885,.295),(1.969,.33),(2.015,.366)]
+    def width(y):
+        return .838-max(0,abs(y)-1.69)*.096-max(0,abs(y)-1.962)*.284
+    with moving_part(circuit,root,'body'):
+        box((0,0,.363),(1.192,3.547,.245),'22272B')
+        sections=[]
+        for t,low in profile:
+            w=width(t)
+            high=.887-.02*t-max(0,t-.906)*.074
+            mid=max(low+.026,.593)
+            edge=[(w-.021,t,low),(w-.007,t,low+.014),(w,t,mid),(w-.01,t,high-.02),
+                  (w-.034,t,high),(.617,t,high+.012),(0,t,high+.021)]
+            sections.append(edge+[(-a,b,c) for a,b,c in edge[-2::-1]])
+        coachwork(sections,paint,soft=False)
+        for s in [-1,1]:
+            for start,end in [(2,8),(11,19)]:
+                liner=[(.571*s,t,h-.006) for t,h in profile[start:end+1]]
+                geo(liner,[tuple(range(len(liner)))],'1D2024')
+                for j in range(start,end):
+                    a,h=profile[j];b,k=profile[j+1]
+                    beam((s*(width(a)-.009),a,h+.009),(s*(width(b)-.009),b,k+.009),.026,.023,paint,'coachwork')
+                    geo([(s*u,t,v-.003) for u,t,v in [(.56,a,h),(.805,a,h),(.805,b,k),(.56,b,k)]],
+                        [(3,2,1,0)[::s]],'252830')
+            for ax,ay in [front,rear]:
+                pipe((s*.533,ay,.29),(s*.63,ay,.29),.33,'24262A',sides=28)
+            for a,b in [(-2.04,-1.96),(-1.96,-1.67),(-1.67,.984),(1.65,1.918),(1.918,2.047)]:
+                beam((s*(width(a)+.003),a,.595),(s*(width(b)+.003),b,.595),.014,.027,trim)
+            beam((s*.793,-.79,.228),(s*.793,.951,.268),.062,.038,trim)
+            for t,z0 in [(-1.123,.45),(-.125,.268),(.889,.29)]:
+                pts=[(s*.832,t,.871-.019*t),(s*.841,t-.018,.592),(s*.829,t+.016,z0)]
+                for a,b in zip(pts,pts[1:]):beam(a,b,.009,.009,'8F887C')
+            for t in [-.961,.019]:
+                z=.79-.019*t
+                box((s*.837,t,z),(.021,.153,.052),'3C3D3D')
+                box((s*.853,t,z+.008),(.017,.14,.021),trim)
+            pipe((s*.832,-.038,.709),(s*.85,-.038,.709),.014,trim,sides=10)
+            beam((s*.635,.962,.885),(s*.715,2.016,.755),.008,.006,'BEB6A7')
+            # Recessed rectangular lenses with an amber wraparound indicator.
+            def lens(u,h):
+                return (s*u,2.084-(h-.59)*.268-(u-.36)*.038,h)
+            for gap,low,high,inner,outer,shade in [(.004,.583,.76,.318,.739,trim),(.008,.597,.745,.334,.729,'8D9BAE'),
+                                                    (.011,.611,.669,.341,.724,'D6E0E7'),(.012,.707,.733,.352,.715,'DAE6F0')]:
+                geo([V(lens(u,h))+Y*gap for u,h in [(inner,low),(outer,low),(outer,high),(inner,high)]],
+                    [(3,2,1,0)[::s]],shade)
+            for j in range(19):
+                u0=.349+.02*j
+                beam(V(lens(u0,.605))+Y*.015,V(lens(u0,.738))+Y*.015,.002,.002,'D4DCE4' if j%2 else '9EA6B1')
+            corners=[(.73,2.081),(.788,2.043),(.814,1.996),(.829,1.918)]
+            for (u,a),(v,b) in zip(corners,corners[1:]):
+                beam((s*u,a,.639),(s*v,b,.639),.024,.092,'D77613')
+                beam((s*u,a,.653),(s*v,b,.653),.027,.008,'F49A30')
+                beam((s*u,a,.587),(s*v,b,.587),.029,.014,trim)
+                geo([(s*u,a,.685),(s*v,b,.685),(s*.72,1.966,.747)],[(0,1,2)[::-s]],paint,'coachwork')
+        # Flush centre panel, slim lower grille, creased body-colour bumpers.
+        box((0,2.059,.675),(.663,.041,.152),paint,'coachwork',axes=(X,Y*.976+Z*.217,Z*.976-Y*.217))
+        for end in [-1,1]:
+            sections=[]
+            for t,w,z,h in [(1.789,.816,.246,.584),(1.941,.81,.276,.584),
+                            (2.084,.791,.321,.578),(2.115,.763,.381,.558)]:
+                sections.append([(-w+.047,t*end,z),(w-.047,t*end,z),(w,t*end,z+.039),
+                                 (w,t*end,h-.014),(w-.012,t*end,h),(-w+.012,t*end,h),(-w,t*end,h-.014),(-w,t*end,z+.039)])
+            coachwork(sections[::end],vary(paint,.929),soft=False)
+            for h in [.422,.497,.561]:
+                box((0,end*2.116,h),(1.52,.005,.008),vary(paint,.79))
+            box((0,end*2.078,.58),(1.512,.029,.022),trim)
+            bx_plate(end,end*2.123,.481)
+        geo([(-.63,2.123,.403),(.63,2.123,.403),(.556,2.096,.314),(-.556,2.096,.314)],
+            [(0,1,2,3)],'242B31')
+        for h in [.675,.697]:
+            for s in [-1,1]:
+                beam((-.174+s*.038,2.092,h-.026),(-.174,2.092,h),.011,.009,'91979A')
+        box((0,-2.048,.716),(1.511,.043,.234),trim)
+        box((0,-2.081,.767),(.705,.03,.075),'383E44')
+        box((0,-2.087,.666),(.172,.02,.047),'B2B7B9')
+        for s in [-1,1]:
+            for h,shade in [(.801,'D47A29'),(.751,'B3C0CB'),(.644,'8E1923')]:
+                box((s*.571,-2.078,h),(.346,.035,.042),shade)
+            for j in range(8):
+                box((s*.585,-2.099,.62+j*.027),(.36,.008,.005),trim)
+    with moving_part(circuit,root,'tail'):
+        for s in [-1,1]:
+            box((s*.576,-2.098,.696),(.343,.013,.054),'E01D2A')
+    bx_cabin(root,paint)
+    for side in [-1,1]:
+        bx_wheel(root,side,True,front)
+        bx_wheel(root,side,False,rear)
 
 
 def streets():
@@ -1174,8 +1434,10 @@ def street_circuit():
     apartment('West corner',(-46,28),pi/2,14,8,3,0,far=True)
     apartment('East corner',(45,-19),-pi/2,20,9,4,0,far=True)
     for args in [(-12.16,25.88,-pi/2,'235987'),(28.88,25.86,pi/2,'F2EBDA',True),
-                 (-28.51,-25.97,pi/2,'247266',True),(2.7,-25.89,-pi/2,'C93127'),
-                 (-41.04,3.29,pi,'ADB9C2'),(-41.04,7.62,0,'E6E8EC',True),
+                 (-28.51,-25.97,pi/2,'247266',True)]:
+        car(*args)
+    bx1985(2.7,-25.89,-pi/2)
+    for args in [(-41.04,3.29,pi,'ADB9C2'),(-41.04,7.62,0,'E6E8EC',True),
                  (35.93,15,pi,'514865',True),(35.93,19,0,'E39C24')]:
         car(*args)
     with part(circuit,'Line 11 / painted bus and stop'):
@@ -1782,7 +2044,8 @@ views={
     'market':('12  |  Citrus market',(19.62,27.16,1.94),(11.98,33.93,1.37),24),
     'skate':('13  |  Skate lane',(6.15,-29.36,2.81),(19.88,-27.41,1.5),25),
     'loop':('14  |  Street loop',(-.75,-.86,152),(-.75,0,0),35),
-    'drive':('15  |  Skate lane fastback',(6.76,-29.26,1.59),(2.74,-25.89,.741),49),
+    'drive':('15  |  1985 Citroën BX',(6.3384,-28.274,1.35),(3.599,-26.035,.668),47.63),
+    'hatch':('16  |  BX rear three-quarter',(-1.52,-28.79,1.49),(2.62,-25.89,.684),54),
 }
 
 
@@ -1823,6 +2086,7 @@ def daylight():
         studio.objects.link(ob)
         ob.location=eye
         ob.rotation_euler=(V(target)-V(eye)).to_track_quat('-Z','Y').to_euler()
+        if key=='drive':ob.rotation_euler.rotate_axis('Z',.025)
         if key=='plan':
             data.type='ORTHO'
             data.ortho_scale=1242/16*PLAN_SCALE
@@ -1967,7 +2231,7 @@ def deliver():
         for key in requested:
             scene.camera=cameras[key]
             bpy.data.objects['Earl'].hide_render=key!='earl'
-            scene.render.resolution_y=round(w*(867/1242 if key=='plan' else .78 if key=='loop' else 9/16))
+            scene.render.resolution_y=round(w*(867/1242 if key=='plan' else .78 if key=='loop' else 338/450 if key=='drive' else 9/16))
             canopy.hide_render=key in ('plan','loop')
             beds.hide_render=key in ('plan','loop')
             horizon.hide_render=key=='plan'

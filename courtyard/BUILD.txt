@@ -64,10 +64,13 @@ Their crossings, barriers, ramps and speed pads are authored in park.py
 and exported with the collision data used by both the browser and server.
 Camera 10 is the overhead view. Toggle collections 07, 08 and 09 off for a
 clear view of the plan. Camera 11 follows Earl's editable timeline.
-Views 12-15 show the market, skate lane, full circuit and red fastback.
-Add market skate loop drive to the park.py options to render them.
+Views 12-16 show the market, skate lane, full circuit and both ends of
+the beige 1985 Citroën BX. Add market skate loop drive hatch to the
+park.py options to render them. The BX has its own wheel and axle
+geometry, clear cabin and proportions based on the supplied photo.
 Cars use carIndex roots with local parts and wheel pivots in park.glb.
 Their matching spawns in ground.json use game yaw, not Blender rotation.
+An optional fourth field holds body dimensions and axle coordinates.
 Rebuild both assets together. The simulation creates moving collision
 boxes per room; don't also bake the parked cars into the static blocks.
 Hide the Earl and Pulse collections for environment-only views.

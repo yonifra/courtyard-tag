@@ -108,6 +108,9 @@ function vehicleControls(p) {
   $('hud').classList.toggle('driving',driving);
   for(const key of ['equip','fire','focus'])show(key,!driving&&mode!=='explore');
   show('dash',driving);show('brake',driving);show('jump',!driving);
+  const name=driving && world.cars[p.car].model.name;
+  show('modelName',!!name);
+  if(name)text('modelName',name);
 }
 
 function feedback(p,dt) {
