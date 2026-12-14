@@ -56,9 +56,16 @@ Press Q or tap Exit car to park and step out. Cars stop for pedestrians.
 Anyone in the room can take a parked car, but only one person can drive
 it at a time. Step out to light-tag. Rematches reset all parking spots.
 
-In solo and Co-op, tag any 10 of the 16 floating bots. The park has 10
-and the four streets have 6 more. Pigeons fly and land when tagged but
-do not count toward the goal. Gold dots on the radar are untagged bots.
+In solo and Co-op, tag any 10 of the 16 floating bots. Gold dots on the
+radar are untagged bots. Pigeons fly and land but do not count toward the goal.
+
+Only in solo do the bots tag back. You start with four shield cells.
+When a red circle appears, move out of it, jump as the countdown runs out
+or get behind cover. The warning arrow points to the charging bot. Tag
+that bot before the pulse to cancel it and refill one missing cell. Lose
+all four and you're tagged out. Play again starts a fresh round. The
+lofts and cars give you a break from incoming pulses.
+
 Cross the mint chevrons for a 3.2-second speed boost. Race over skate
 banks, jump striped hurdles or weave around them on the street loop.
 The six mint lift arches open into furnished, imaginary apartments above

@@ -232,6 +232,38 @@ test('standalone file works without a network and exposes solo and free walk', {
   } finally {await p.trace();}
 });
 
+// AC: Solo shows warnings and shield loss, then offers another round when tagged out.
+// Behavior: Play offline and stand still → get tagged out → restart with a full shield.
+// @category: e2e
+// @dependency: full-system
+// @complexity: medium
+// ROI: 9
+test('offline solo rivals give visible warnings, tag Earl out and allow a clean replay',{timeout:125000},async t=>{
+  const p=await participant(t,'rivals',{touch:true,offline:true});
+  try {
+    await p.open(pathToFileURL(game).href);
+    await p.button('Play solo').tap();
+    const shield=p.page.getByRole('meter',{name:'Shield'});
+    assert.equal(await shield.count(),1,'Solo needs a visible shield meter');
+    const full=await shield.getAttribute('aria-valuemax');
+    assert.equal(await shield.getAttribute('aria-valuenow'),full);
+    await p.page.getByText('Dodge!',{exact:true}).waitFor();
+    await p.snap('warning');
+    await p.page.getByRole('meter',{name:'Shield'}).and(p.page.locator(`[aria-valuenow="${Number(full)-1}"]`)).waitFor();
+    await p.resize(390,844);
+    await p.page.getByText('Dodge!',{exact:true}).waitFor();
+    await p.snap('warning-portrait');
+    await p.page.getByRole('heading',{name:'Tagged out!'}).waitFor({timeout:70000});
+    await p.snap('tagged-out');
+    await p.button('Play again').tap();
+    await p.page.getByText('0 / 10',{exact:true}).waitFor();
+    assert.equal(await shield.getAttribute('aria-valuenow'),full);
+    assert.ok(await p.page.getByText('Dodge!',{exact:true}).isHidden());
+    assert.deepEqual(p.errors,[]);
+    assert.deepEqual(p.requests,[]);
+  } finally {await p.trace();}
+});
+
 // AC: Four friends join by a private invitation and play together in real time.
 // Behavior: Host and three guests open the unzipped server → move and pulse → all see the same tags.
 // @category: e2e

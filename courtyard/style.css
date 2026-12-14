@@ -1,6 +1,6 @@
 @font-face{font-family:BarlowPark;src:url(data:font/woff2;base64,FONT_DATA) format("woff2");font-weight:900;font-style:italic;font-display:swap}
 :root{
-  --gold:#ffcc54;--cream:#fffae8;--deep:#111f1e;--mute:#b6c9c4;--teal:#65efdb;
+  --gold:#ffcc54;--cream:#fffae8;--deep:#111f1e;--mute:#b6c9c4;--teal:#65efdb;--alert:#ff907c;
   --edge:clamp(20px,4.5vw,84px);
   color-scheme:dark;
   color:var(--cream);font-family:"Avenir Next","Segoe UI",system-ui,sans-serif;
@@ -67,6 +67,7 @@ p{font-size:16px;line-height:1.5}
 #hud{pointer-events:none;--pad:clamp(14px,2.2vw,30px)}
 #hud button,#pad{pointer-events:auto}
 #shade{background:linear-gradient(#07151459,transparent 17%,transparent 80%,#09161142)}
+#shade.hit{box-shadow:inset 0 0 8vmin 2vmin #d93824b0}
 .topLeft,.topRight,#radar,#tip,#equip{position:absolute}
 .topLeft{left:var(--pad);top:var(--pad)}
 .topRight{right:var(--pad);top:var(--pad);display:flex;gap:8px}
@@ -83,7 +84,15 @@ p{font-size:16px;line-height:1.5}
 #dash{display:flex;gap:8px;align-items:center;width:fit-content;margin-top:5px;padding:6px 10px;background:#0b211eea;border-radius:5px;font-size:12px;font-weight:700;color:var(--mute)}
 #gear{display:grid;place-items:center;width:21px;height:21px;background:var(--teal);color:var(--deep);border-radius:3px}
 #speed{min-width:2ch;text-align:right;color:var(--cream);font:italic 900 26px/1 BarlowPark,sans-serif}
-#flock,#rush{display:flex;align-items:center;gap:6px;margin-top:5px;color:var(--teal);background:#071d1cd9;width:fit-content;border-radius:4px;padding:5px 9px;font-size:12px;font-weight:700}
+#flock,#rush,#shield{display:flex;align-items:center;gap:6px;margin-top:5px;color:var(--teal);background:#071d1cd9;width:fit-content;border-radius:4px;padding:5px 9px;font-size:12px;font-weight:700}
+#shield[aria-valuenow="1"],#shield[aria-valuenow="0"]{color:var(--alert)}
+#cells{display:flex;gap:3px;margin:0 2px;transform:skewX(-12deg)}
+#cells i{width:12px;height:10px;background:currentColor}
+#cells i.empty{background:#ffffff35}
+#warning{position:absolute;left:50%;bottom:calc(50% + 9vmin);transform:translateX(-50%);display:flex;align-items:center;gap:7px;padding:6px 13px 8px;background:#351c1cf5;color:var(--alert);border-radius:4px;overflow:hidden}
+#warning.clear{background:#0b2722f5;color:var(--teal)}
+#warning strong{font:italic 900 21px/1 BarlowPark,sans-serif;letter-spacing:.05em;text-transform:uppercase}
+#countdown{position:absolute;left:0;bottom:0;width:100%;height:3px;background:currentColor;transform-origin:left}
 #flock svg,#rush svg{width:1.5em}
 #rush span{width:54px;height:4px;background:#41615d}
 #rushTime{display:block;height:100%;background:var(--teal);transform-origin:left}
@@ -215,6 +224,9 @@ dt{color:#bdcfc6}
   #hud{--pulse:80px}
   #equip{bottom:calc(var(--bottom) + 90px)}
   #radar{width:55px;height:55px}
+}
+@media (pointer:coarse) and (orientation:portrait) {
+  #tip,#notice{top:max(162px,23%);max-width:86vw;width:max-content;font-size:13px}
 }
 @media (max-height:570px),(max-width:560px){.place{display:none}}
 @media (max-width:375px){#team{font-size:10px;padding-left:5px}.mission svg{display:none}.buttons button{font-size:13px;padding-inline:5px}}

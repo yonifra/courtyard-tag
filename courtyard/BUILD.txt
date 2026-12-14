@@ -73,7 +73,9 @@ boxes per room; don't also bake the parked cars into the static blocks.
 Hide the Earl and Pulse collections for environment-only views.
 
 Simulation: world.mjs runs locally for solo and on the server for private
-Co-op and Versus. motion.mjs solves the rig and pigeon poses in the browser.
+Co-op and Versus. Only local solo runs opponent decisions and the shield
+challenge. Exploration is peaceful. Co-op bots follow the shared patrols.
+motion.mjs solves the rig and pigeon poses in the browser.
 The two bake steps sample this motion into a 229-frame Blender performance.
 Run them once after each park rebuild on the newly generated .blend.
 rooms.mjs receives control inputs over /play and computes movement and tags.

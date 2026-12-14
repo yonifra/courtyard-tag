@@ -28,6 +28,7 @@ const slots = [
   [37.4,10.3,1.55,1.7], [29.75,-28.7,1.36,1.92], [-8.7,-28.1,1.58,2.65],
 ];
 export const TARGET_COUNT = 10;
+export const SHIELDS = 4;
 
 function orient([x,y,w,d,a,top,bottom]) {
   return {x,y,w,d,c:cos(a),s:sin(a),top,bottom,span:hypot(w,d)};
@@ -299,6 +300,149 @@ function animateDrones(world) {
   }
 }
 
+function inSight(level,b,x,y,z) {
+  const delta=[x-b.x,y-b.y,z-b.z],range=hypot(...delta);
+  return range<.01 || trace(level,[b.x,b.y,b.z],delta.map(v=>v/range),range,.085)===range;
+}
+
+function openFlight(level,x,y,z) {
+  const [left,near,right,far]=level.bounds;
+  return x>left+.6 && x<right-.6 && y>near+.6 && y<far-.6 &&
+    z>elevation(level,x,y)+.43 && !obstructed(level,x,y,z-.34,.45,.68);
+}
+
+function steerRival(level,b,dx,dy,speed) {
+  b.aimX=b.aimY=0;
+  const distance=hypot(dx,dy),lookAhead=min(1.22,distance);
+  if(distance<.09)return;
+  const angle=atan2(dx,dy),side=b.id%2?1:-1;
+  for(const turn of [0,.65,-.65,1.31,-1.31,1.82,-1.82]) {
+    const x=sin(angle+side*turn),y=cos(angle+side*turn);
+    if(!openFlight(level,b.x+x*lookAhead,b.y+y*lookAhead,b.z))continue;
+    b.aimX=x*min(distance*1.85,speed);
+    b.aimY=y*min(distance*1.85,speed);
+    break;
+  }
+}
+
+function planRivals(world,p,exposed) {
+  const {level,time}=world;
+  const awake=world.bots.filter(b=>!b.tagged);
+  const pressure=p.tags/TARGET_COUNT;
+  const nearby=[];
+  for(const b of awake) {
+    const range=hypot(b.x-p.x,b.y-p.y);
+    if(exposed && range<24 && inSight(level,b,p.x,p.y,p.z+1.1)) {
+      b.lastX=p.x;b.lastY=p.y;b.rememberUntil=time+2.3;
+      nearby.push({b,range});
+    }
+  }
+  nearby.sort((a,b)=>a.range-b.range);
+  // Only one marked area at once. A bot that just pulsed drops back for the next turn.
+  if(!world.charge && time>=world.chargeAt && time>=p.shieldUntil) {
+    const next=nearby.find(({b,range})=>range<18 && time>=b.restUntil);
+    if(next) {
+      const {b}=next;
+      const lead=[.12,.42,.26][b.id%3];
+      let x=p.x+p.vx*lead,y=p.y+p.vy*lead,z=elevation(level,x,y);
+      if(abs(z-p.z)>.6 || obstructed(level,x,y,z+.2,.4,1) || !inSight(level,b,x,y,z+.8)) {
+        x=p.x;y=p.y;z=elevation(level,x,y);
+      }
+      const wide=b.id%3===2;
+      world.charge={bot:b.id,x,y,z,radius:wide?1.86:1.37,start:time,
+        end:time+(wide?1.73:1.48)-.31*pressure};
+    }
+  }
+  const group=nearby.slice(0,3).map(entry=>entry.b);
+  for(const b of awake) {
+    if(world.charge?.bot===b.id)continue;
+    const [x,y,,a]=slots[b.id],t=time*(.57+b.id*.018)+b.id*1.032;
+    let dx=x*level.scale+a*sin(t)-b.x,dy=y*level.scale+a*.44*sin(2*t)-b.y;
+    let speed=1.75;
+    const rank=group.indexOf(b);
+    if(rank>=0) {
+      const d=max(.1,hypot(p.x-b.x,p.y-b.y));
+      const nx=(b.x-p.x)/d,ny=(b.y-p.y)/d;
+      const range=time<b.restUntil?12:6.3+rank*1.9;
+      const sweep=(rank===1?-1:1)*(2.6+1.4*sin(t));
+      dx=nx*(range-d)-ny*sweep+.32*p.vx;
+      dy=ny*(range-d)+nx*sweep+.32*p.vy;
+      speed=3.2+pressure+rank*.31;
+    } else if(exposed && time<b.rememberUntil && !nearby.some(q=>q.b===b)) {
+      dx=b.lastX-b.x;dy=b.lastY-b.y;speed=2.9;
+    }
+    for(const other of awake) {
+      if(other===b)continue;
+      const sx=b.x-other.x,sy=b.y-other.y,d=hypot(sx,sy);
+      if(d<2.7 && d>.001) {
+        dx+=sx*(2.7-d)/d;dy+=sy*(2.7-d)/d;
+      }
+    }
+    steerRival(level,b,dx,dy,speed);
+  }
+}
+
+function moveRivals(world,dt) {
+  const {level,time}=world,p=world.players[0];
+  const exposed=p.zone==='park' && p.car<0;
+  if(!exposed) {
+    world.charge=null;
+    world.chargeAt=max(world.chargeAt,time+2);
+  }
+  if(time>=world.planAt) {
+    planRivals(world,p,exposed);
+    world.planAt=time+.2;
+  }
+  const response=1-Math.exp(-dt*8);
+  for(const b of world.bots) {
+    if(b.tagged)continue;
+    if(world.charge?.bot===b.id)b.vx=b.vy=0;
+    else {
+      b.vx+=(b.aimX-b.vx)*response;
+      b.vy+=(b.aimY-b.vy)*response;
+      const x=b.x+b.vx*dt,y=b.y+b.vy*dt;
+      if(openFlight(level,x,y,b.z)) {b.x=x;b.y=y;}
+      else b.vx=b.vy=0;
+    }
+    let h=elevation(level,b.x,b.y)+slots[b.id][2]+.12*sin(time*2.3+b.id);
+    for(const car of world.cars)if(overlapsCircle(car,b.x,b.y,.65))h=max(h,car.top+.65);
+    b.z+=clamp((h-b.z)*response,-dt*3,dt*3);
+  }
+}
+
+export function insideCharge({x,y,z,radius},p) {
+  return hypot(p.x-x,p.y-y)<=radius && abs(p.z-z)<.56;
+}
+
+function resolveCharge(world,events) {
+  const {charge,level,time}=world;
+  if(!charge)return;
+  const b=world.bots[charge.bot],p=world.players[0];
+  if(!b.tagged && !world.done && time<charge.end)return;
+  world.charge=null;
+  world.chargeAt=time+2.85-1.21*p.tags/TARGET_COUNT;
+  if(b.tagged) {
+    if(p.shields<SHIELDS) {
+      p.shields++;
+      events.push({type:'notice',message:'Charge stopped · Shield +1'});
+    }
+    return;
+  }
+  if(world.done)return;
+  b.restUntil=time+5.2;
+  const {x,y,z}=charge;
+  if(!inSight(level,b,x,y,z+.8))return;
+  const hit=insideCharge(charge,p) && time>=p.shieldUntil &&
+    inSight(level,b,p.x,p.y,p.z+1.1);
+  events.push({type:'rival',zone:'park',from:[b.x,b.y,b.z],hit:hit?p.id:null,
+    end:hit?[p.x,p.y,p.z+1.1]:[x,y,z+.06]});
+  if(hit) {
+    p.shields--;
+    world.done=p.shields===0;
+    if(!world.done)p.shieldUntil=time+1.55;
+  }
+}
+
 export const flying=(world,id)=>world.flights[id]>=0 && world.time-world.flights[id]<BIRD_FLIGHT;
 
 export function target(world,p,touch=false) {
@@ -479,18 +623,23 @@ export function addPlayer(world,id,name) {
 
 export function restart(world) {
   world.cars.forEach((c,i)=>Object.assign(c,parkedCar(world.level.parking[i])));
-  world.bots=world.mode==='coop'?slots.map((_,id)=>({id,tagged:false})):[];
+  world.bots=world.mode==='coop'||world.mode==='solo'?slots.map((_,id)=>({id,tagged:false})):[];
   world.flights=world.level.pigeons.map(()=>-1);
   world.time=0; world.done=false; world.winner=null;world.round++;
   for (const p of world.players) Object.assign(p,player(world,p.id,p.name,p.slot));
   animateDrones(world);
+  if(world.mode==='solo') {
+    world.players[0].shields=SHIELDS;
+    world.planAt=2.2;world.chargeAt=4;world.charge=null;
+    for(const b of world.bots)Object.assign(b,{vx:0,vy:0,aimX:0,aimY:0,restUntil:0,rememberUntil:0});
+  }
 }
 
 export function tick(world,inputs,dt=STEP) {
   const events=[];
   if (world.done)return events;
   world.time+=dt;
-  animateDrones(world);
+  if(world.mode==='coop')animateDrones(world);
   for (const p of world.players) {
     const input=inputs.get(p.id);
     if (!input)continue;
@@ -499,6 +648,7 @@ export function tick(world,inputs,dt=STEP) {
     else move(areaFor(world.level,p),p,input,dt);
     input.jump=input.use=false;
   }
+  if(world.mode==='solo')moveRivals(world,dt);
   for (const p of world.players) {
     const input=inputs.get(p.id);
     if (!input||p.car>=0||world.mode==='explore')continue;
@@ -524,6 +674,8 @@ export function tick(world,inputs,dt=STEP) {
     }
     if(world.done)break;
   }
+  // Resolve after player pulses, so a tag on the last warning frame still interrupts.
+  if(world.mode==='solo')resolveCharge(world,events);
   return events;
 }
 

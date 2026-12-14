@@ -187,6 +187,7 @@ const standard=color=>new T.MeshStandardMaterial({color,roughness:.48,metalness:
 const glow=color=>new T.MeshBasicMaterial({color});
 const ivory=standard(0xe7dfcb), orange=standard(0xf78424), rubber=standard(0x192632);
 const black=standard(0x0c1620),light=glow(0x78fff7),gold=glow(0xffba38);
+const danger=glow(0xff4936);
 const orb=new T.SphereGeometry(1,18,12);
 const ring=new T.TorusGeometry(1,.115,7,28);
 const cube=new T.BoxGeometry();
@@ -368,6 +369,13 @@ export async function makeView(canvas,progress) {
   panorama.mapping=T.EquirectangularReflectionMapping;
   scene.background=panorama;
   const scenery=placePark(scene,park.scene);
+  const warning=new T.Group();
+  scene.add(warning);
+  const boundary=new T.RingGeometry(.93,1,48);
+  const floor=new T.MeshBasicMaterial({color:0xff4026,transparent:true,opacity:.23,depthWrite:false});
+  mesh(warning,new T.CircleGeometry(1,48),floor);
+  mesh(warning,boundary,danger,[0,0,.01]);
+  const timer=mesh(warning,boundary,danger,[0,0,.014]);
   earl.scene.traverse(o=>{
     if (!o.isSkinnedMesh)return;
     o.material.roughness=.71;
@@ -382,9 +390,9 @@ export async function makeView(canvas,progress) {
   function pulse(event,who) {
     queued.push({event,who});
   }
-  function launch(event,who,from) {
+  function launch(event,color,from) {
     const to=vec(...event.end),delta=to.clone().sub(from);
-    const m=glow(COLORS[who.slot]);
+    const m=glow(color);
     m.transparent=true;m.depthWrite=false;m.blending=T.AdditiveBlending;
     const core=glow(0xedfff7);
     core.transparent=true;core.depthWrite=false;
@@ -505,9 +513,16 @@ export async function makeView(canvas,progress) {
     for (const {event,who} of queued) {
       const a=actors.get(event.player);
       if(a && event.zone===me.zone && event.round===world.round)
-        launch(event,who,a.tip());
+        launch(event,COLORS[who.slot],a.tip());
     }
     queued.length=0;
+    const mark=world.charge;
+    warning.visible=!!mark;
+    if(mark) {
+      groundShadow(warning,world.level,mark.x,mark.y);
+      warning.scale.set(mark.radius,mark.radius,1);
+      timer.scale.setScalar((mark.end-world.time)/(mark.end-mark.start));
+    }
     for(const obj of bots)if(obj)obj.body.visible=obj.ground.visible=false;
     for (const bot of world.bots) {
       const obj=bots[bot.id]??=drone(scene);
@@ -515,7 +530,13 @@ export async function makeView(canvas,progress) {
       if(!obj.body.visible)continue;
       obj.body.position.set(bot.x,bot.z,-bot.y);
       obj.body.rotation.y=Math.atan2(camera.position.x-bot.x,camera.position.z+bot.y);
-      obj.body.rotation.z=.062*Math.sin(world.time*2.1+bot.id);
+      const charging=mark?.bot===bot.id;
+      obj.body.rotation.z=world.mode==='solo'
+        ?-.046*(bot.vx*cos(me.yaw)-bot.vy*sin(me.yaw))
+        :.062*Math.sin(world.time*2.1+bot.id);
+      obj.locator.material=charging?danger:gold;
+      const size=charging?.18+.18*ease((world.time-mark.start)/(mark.end-mark.start)):.091;
+      obj.locator.scale.set(size,size,.1);
       obj.locator.position.y=.71+.056*sin(world.time*3.7);
       groundShadow(obj.ground,world.level,bot.x,bot.y);
     }
@@ -524,5 +545,5 @@ export async function makeView(canvas,progress) {
     effects(dt,me.zone);
     renderer.render(scene,camera);
   }
-  return {draw,pulse};
+  return {draw,pulse,rivalPulse:event=>launch(event,0xff4936,vec(...event.from))};
 }

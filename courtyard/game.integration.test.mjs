@@ -219,6 +219,117 @@ test('a street tag can complete a round without clearing every bot',()=>{
   assert.ok(!w.done && w.bots.every(b=>!b.tagged));
 });
 
+function soloGame() {
+  const world=createWorld(level,'solo'),p=addPlayer(world,'p','Earl');
+  const input=emptyInput(),inputs=new Map([[p.id,input]]);
+  const step=()=>tick(world,inputs);
+  function nextWarning() {
+    for(let j=0;j<10/STEP&&!world.charge;j++)step();
+    assert.ok(world.charge,'No visible warning from an active opponent');
+    return world.charge;
+  }
+  return {world,p,input,step,nextWarning};
+}
+
+// AC: In solo the opponents can tag the player out, with a fair chance to respond.
+// Behavior: Stand still → see alternating warnings and lose one shield at a time → replay a fresh round.
+// @category: core-functionality
+// @dependency: shared simulation, exported geometry
+// @complexity: high
+// ROI: 10
+test('solo rivals take turns, give advance warning and can end and restart a round',()=>{
+  const {world,p,step,nextWarning}=soloGame();
+  const full=p.shields,attackers=new Set();
+  assert.ok(full>1 && world.bots.length>=TARGET_COUNT);
+  const starts=world.bots.map(b=>[b.x,b.y]);
+  for(let left=full;left>0;left--){
+    const mark=nextWarning();
+    attackers.add(mark.bot);
+    const start=world.time;
+    assert.equal(p.shields,left);
+    const events=[];
+    while(world.charge && world.time-start<3)events.push(...step());
+    assert.ok(world.time-start>.85,'Each tag must give time to dodge');
+    assert.equal(events.filter(e=>e.type==='rival' && e.hit===p.id).length,1);
+    assert.equal(p.shields,left-1);
+    assert.equal(world.done,left===1);
+  }
+  assert.ok(attackers.size>=2);
+  assert.ok(world.bots.some((b,j)=>Math.hypot(b.x-starts[j][0],b.y-starts[j][1])>3));
+  const end=world.time;
+  assert.deepEqual(step(),[]);
+  assert.equal(world.time,end);
+  restart(world);
+  assert.ok(!world.done && !world.charge && world.bots.every(b=>!b.tagged));
+  assert.equal(p.shields,full);
+  assert.equal(p.tags,0);
+});
+
+// AC: The player can dodge, use cover, or tag a charging rival to regain a shield.
+// Behavior: Respond during the warning → escape without a hit or interrupt with a real tag.
+// @category: core-functionality
+// @dependency: shared simulation, visibility, movement
+// @complexity: high
+// ROI: 10
+test('solo warning circles stay put, respect cover and can be interrupted',()=>{
+  for(const response of ['dodge','cover','tag']) {
+    const {world,p,input,step,nextWarning}=soloGame();
+    const full=p.shields,mark=nextWarning(),bot=world.bots[mark.bot];
+    const {x,y}=mark;
+    const dx=bot.x-p.x,dy=bot.y-p.y,angle=Math.atan2(dx,dy);
+    if(response==='dodge')Object.assign(input,{run:true,forward:1});
+    if(response==='cover') {
+      const wall=[p.x+dx/2,p.y+dy/2,6,.14,-angle,8,-1];
+      world.level.blocks.push(levelFrom({...ground,blocks:[wall]}).blocks[0]);
+    }
+    if(response==='tag') {
+      p.shields--;
+      const d=Math.hypot(dx,dy);
+      Object.assign(input,{yaw:angle-Math.asin(.73/d),pitch:Math.atan2(bot.z-p.z-1.74,d),draw:true,tap:true});
+    }
+    const events=[];
+    for(let j=0;j<2/STEP;j++) {
+      events.push(...step());
+      if(world.charge)assert.deepEqual([world.charge.x,world.charge.y],[x,y]);
+    }
+    if(response==='dodge')assert.ok(Math.hypot(p.x-x,p.y-y)>mark.radius);
+    if(response==='tag')assert.ok(bot.tagged && p.tags===1);
+    assert.equal(p.shields,full,response);
+    assert.ok(!world.charge && !events.some(e=>e.type==='rival' && e.hit===p.id));
+  }
+});
+
+// AC: Solo opponents don't attack through walls, follow players to the lofts or intrude on other modes.
+// Behavior: Block sight, enter a car or travel by lift → no attacks; other modes remain unchanged.
+// @category: edge-case
+// @dependency: shared simulation, exported geometry
+// @complexity: medium
+// ROI: 9
+test('rival pressure is confined to exposed solo players in the park and streets',()=>{
+  for(const mode of ['coop','versus','explore','cover','lift','car']){
+    const solo=['cover','car','lift'].includes(mode);
+    const w=createWorld(level,solo?'solo':mode),p=addPlayer(w,'p','Earl');
+    const i=emptyInput(p.yaw,p.pitch),inputs=new Map([[p.id,i]]);
+    if(mode==='cover'){
+      const walls=[[-2,0,.1,2],[2,0,.1,2],[0,-2,2,.1],[0,2,2,.1]].map(([x,y,a,b])=>[p.x+x,p.y+y,a,b,0,9,-1]);
+      w.level.blocks.push(...levelFrom({...ground,blocks:walls}).blocks);
+    } else if(mode==='lift') {
+      const [x,y,z]=level.doors[0];
+      Object.assign(p,{x,y,z});i.use=true;
+    } else if(mode==='car') {
+      Object.assign(p,{x:2.2,y:-34.94,z:0});i.use=true;
+    }
+    for(let j=0;j<12/STEP;j++) {
+      assert.deepEqual(tick(w,inputs),[]);
+      assert.ok(!w.charge && !w.done);
+    }
+    if(solo)assert.ok(p.shields>0);
+    if(mode==='lift')assert.equal(p.zone,'sky');
+    if(mode==='car')assert.ok(p.car>=0);
+    if(mode==='cover')assert.ok(w.bots.every(b=>Math.max(Math.abs(b.x-p.x),Math.abs(b.y-p.y))>2));
+  }
+});
+
 // AC: A quick tap tags within 100 ms, still requires a clear view, and counts once.
 // Behavior: Tap from stowed → finish the quick draw → hit an unobstructed drone.
 // @category: core-functionality
