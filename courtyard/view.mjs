@@ -2,7 +2,7 @@ import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone} from 'three/addons/utils/SkeletonUtils.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {areaFor,COLORS,clamp,ease,elevation,RUN_SPEED,RUSH_TIME,viewpoint,WALK_SPEED} from './world.mjs';
+import {areaFor,available,BLASTERS,COLORS,clamp,ease,elevation,ITEM_COLORS,RUN_SPEED,RUSH_TIME,TRAP_RADIUS,viewpoint,WALK_SPEED} from './world.mjs';
 import {accent,bindMotion,pigeonPose} from './motion.mjs';
 
 const vec=(x,y,z)=>new T.Vector3(x,z,-y);
@@ -201,8 +201,10 @@ function piece(parent,geometry,m,at,scale) {
 }
 
 function tagger(group,slot) {
-  const device=new T.Group();
-  group.add(device);
+  const mount=new T.Group(),device=new T.Group();
+  const models={pulse:device,volt:gear.volt.clone(),nova:gear.nova.clone()};
+  mount.add(...Object.values(models));
+  group.add(mount);
   const energy=glow(COLORS[slot]);
   const coils=[];
   piece(device,orb,orange,[0,0,.034],[.073,.067,.133]);
@@ -213,11 +215,99 @@ function tagger(group,slot) {
     coils.push(piece(device,ring,i===1?ivory:energy,[0,.013,.098+i*.067],[r,r,r]));
   }
   const core=piece(device,orb,energy,[0,.012,.19],[.04,.04,.061]);
-  function animate(kick) {
+  function animate(kick,kind) {
+    for(const key in models)models[key].visible=key===kind;
+    if(kind!=='pulse') {
+      models[kind].position.z=-.04*kick;
+      return;
+    }
     core.scale.set(.04+.022*kick,.04+.022*kick,.061+.056*kick);
     for (let i=0;i<3;i++)coils[i].position.z=.098+.067*i+.017*(i-1)*kick;
   }
-  return {device,animate,energy};
+  return {device:mount,animate,energy};
+}
+
+// Each model shares two batches between the floating pickup and all player hands.
+function gearModels() {
+  const volt=new T.Group(),nova=new T.Group(),health=new T.Group(),trap=new T.Group();
+  const cyan=glow(ITEM_COLORS.volt),amber=glow(ITEM_COLORS.nova);
+  const mint=glow(ITEM_COLORS.health),pink=glow(ITEM_COLORS.trap);
+  piece(volt,cube,rubber,[0,.012,-.153],[.082,.094,.32]);
+  piece(volt,cube,black,[0,-.016,-.303],[.091,.172,.057]);
+  piece(volt,cube,ivory,[0,.036,.101],[.112,.122,.36]);
+  piece(volt,cube,rubber,[0,.099,.089],[.071,.034,.32]);
+  piece(volt,cube,rubber,[0,-.068,.014],[.068,.154,.066]).rotation.x=.18;
+  piece(volt,cube,black,[0,-.062,.157],[.073,.157,.079]).rotation.x=-.24;
+  piece(volt,cube,cyan,[0,.04,.14],[.117,.029,.238]);
+  piece(volt,cube,black,[0,.029,.375],[.08,.085,.245]);
+  for(const z of [.288,.33,.372,.49])piece(volt,ring,cyan,[0,.03,z],[.057,.057,.095]);
+  piece(volt,cube,cyan,[0,.123,.028],[.04,.018,.077]);
+
+  piece(nova,orb,rubber,[0,.008,.126],[.146,.122,.248]);
+  piece(nova,cube,rubber,[0,-.065,0],[.075,.155,.085]);
+  piece(nova,orb,ivory,[0,.036,.12],[.153,.114,.14]);
+  for(const z of [.087,.225,.326])
+    piece(nova,ring,amber,[0,.016,z],[.16,.16,.18]);
+  piece(nova,orb,amber,[0,.016,.32],[.102,.102,.11]);
+  piece(nova,cube,black,[0,.139,.094],[.09,.039,.116]);
+
+  piece(health,cube,rubber,[0,0,0],[.49,.374,.231]);
+  piece(health,cube,ivory,[0,.023,0],[.458,.241,.253]);
+  piece(health,cube,black,[0,.228,0],[.206,.083,.074]);
+  piece(health,cube,mint,[0,.026,0],[.256,.074,.27]);
+  piece(health,cube,mint,[0,.026,0],[.074,.251,.27]);
+  piece(health,cube,mint,[0,-.155,0],[.49,.027,.242]);
+  piece(trap,cube,rubber,[0,-.1,0],[.34,.108,.34]).rotation.y=PI/4;
+  piece(trap,cube,pink,[0,-.082,0],[.35,.019,.35]).rotation.y=PI/4;
+  piece(trap,cube,pink,[0,.149,0],[.192,.192,.192]).rotation.set(PI/4,0,PI/4);
+  piece(trap,ring,pink,[0,.014,0],[.143,.143,.12]).rotation.x=PI/2;
+  return {volt:batchModel(volt),nova:batchModel(nova),health:batchModel(health),trap:batchModel(trap)};
+}
+
+function supplies(scene,level) {
+  const glows=Object.fromEntries(Object.entries(ITEM_COLORS).map(([key,color])=>[key,glow(color)]));
+  const pickups=level.items.map(item=>{
+    const {kind,x,y}=item;
+    const body=gear[kind].clone();
+    body.position.copy(vec(x,y,item.z+.77));
+    body.scale.setScalar(kind==='volt'?1.35:1.52);
+    const halo=mesh(scene,circle,glows[kind]);
+    groundShadow(halo,areaFor(level,item),x,y);
+    halo.scale.setScalar(.57);
+    scene.add(body);
+    return {body,halo};
+  });
+  const pads=[];
+  return (world,me,home,reduced)=>{
+    for(const item of level.items) {
+      const {body,halo}=pickups[item.id];
+      const dx=me.x-item.x,dy=me.y-item.y;
+      body.visible=halo.visible=!home && me.zone===item.zone && dx*dx+dy*dy<36*36 &&
+        dx*sin(me.yaw)+dy*cos(me.yaw)<1 && available(world,item);
+      if(!body.visible)continue;
+      const t=world.time*1.84+item.id;
+      const angle=Math.atan2(dx,-dy)+(item.kind==='volt'||item.kind==='nova'?PI/2:0);
+      body.rotation.y=angle+(reduced?0:.3*sin(t));
+      body.position.y=item.z+.77+(reduced?0:.068*sin(t));
+    }
+    pads.forEach(({root})=>{root.visible=false;});
+    world.traps.forEach((trap,i)=>{
+      if(trap.zone!==me.zone)return;
+      if(!pads[i]) {
+        const root=new T.Group();
+        const marker=gear.trap.clone();
+        marker.rotation.x=PI/2;
+        marker.position.z=.16;
+        root.add(marker);
+        const halo=piece(root,circle,glows.trap,[0,0,0],[TRAP_RADIUS,TRAP_RADIUS,1]);
+        scene.add(root);pads[i]={root,halo};
+      }
+      const {root,halo}=pads[i];
+      root.visible=true;
+      groundShadow(root,areaFor(level,trap),trap.x,trap.y);
+      halo.material=trap.owner===me.id?glows.health:glows.trap;
+    });
+  };
 }
 
 function droneHull() {
@@ -236,7 +326,10 @@ function droneHull() {
   piece(body,orb,light,[0,-.324,0],[.062,.061,.062]);
   piece(body,cube,rubber,[0,.333,0],[.021,.145,.021]);
   piece(body,orb,gold,[0,.42,0],[.05,.05,.05]);
-  // Only the locator moves independently. Share a lit shell and luminous details across all bots.
+  return batchModel(body);
+}
+
+function batchModel(body) {
   const hull=new T.Group();
   body.updateMatrixWorld(true);
   for(const lit of [true,false]) {
@@ -254,7 +347,7 @@ function droneHull() {
   return hull;
 }
 
-const hull=droneHull();
+const hull=droneHull(),gear=gearModels();
 function drone(scene) {
   const body=hull.clone();scene.add(body);
   const locator=piece(body,ring,gold,[0,.724,0],[.091,.091,.1]);
@@ -319,14 +412,14 @@ function actor(scene,template,p,own) {
     device.quaternion.copy(orientation);
     device.visible=p.draw>.025;
     device.scale.setScalar(ease(p.draw/.224));
-    animate(kick);
+    animate(kick,p.blaster);
     shield.visible=world.time<p.shieldUntil;
     groundShadow(shadow,area,p.x,p.y);
     shadow.material.opacity=.61-.32*p.air;
   }
   return {
     root,shadow,repaint,fire(time){last=time;},
-    tip:()=>device.localToWorld(new T.Vector3(0,.012,.253)),
+    tip:kind=>device.localToWorld(new T.Vector3(0,.024,kind==='volt'?.51:kind==='nova'?.44:.253)),
     dispose(){
       scene.remove(root,shadow);
       shadow.material.dispose();
@@ -339,7 +432,7 @@ function actor(scene,template,p,own) {
   };
 }
 
-export async function makeView(canvas,progress) {
+export async function makeView(canvas,map,progress) {
   const mobile=matchMedia('(pointer:coarse)').matches;
   const renderer=new T.WebGLRenderer({canvas,antialias:!mobile,alpha:false,powerPreference:'high-performance'});
   renderer.shadowMap.enabled=true;
@@ -370,6 +463,7 @@ export async function makeView(canvas,progress) {
   panorama.mapping=T.EquirectangularReflectionMapping;
   scene.background=panorama;
   const scenery=placePark(scene,park.scene);
+  const drawSupplies=supplies(scene,map);
   const warning=new T.Group();
   scene.add(warning);
   const boundary=new T.RingGeometry(.93,1,48);
@@ -514,7 +608,7 @@ export async function makeView(canvas,progress) {
     for (const {event,who} of queued) {
       const a=actors.get(event.player);
       if(a && event.zone===me.zone && event.round===world.round)
-        launch(event,COLORS[who.slot],a.tip());
+        launch(event,BLASTERS[event.blaster].color??COLORS[who.slot],a.tip(event.blaster));
     }
     queued.length=0;
     const mark=world.charge;
@@ -543,9 +637,10 @@ export async function makeView(canvas,progress) {
     }
     scenery.placeCars(world);
     scenery.fly(world);
+    drawSupplies(world,me,home,reduced.matches);
     effects(dt,me.zone);
     renderer.render(scene,camera);
   }
   return {draw,pulse,rivalPulse:event=>launch(event,0xff4936,vec(...event.from)),
-    knockout:event=>launch(event,0xffbd42,vec(...event.end).add(new T.Vector3(0,1.3,0)))};
+    knockout:event=>launch(event,event.source==='trap'?ITEM_COLORS.trap:0xffbd42,vec(...event.end).add(new T.Vector3(0,1.3,0)))};
 }

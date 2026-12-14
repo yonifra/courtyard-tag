@@ -285,6 +285,127 @@ test('a driver takes Versus damage through the visible car and leaves it parked 
   assert.equal(target(w,q).id,null);
 });
 
+function standOnItem(w,p,kind,zone='park') {
+  const item=w.level.items?.find(o=>o.zone===zone && o.kind===kind);
+  assert.ok(item,`Missing ${kind} in ${zone}`);
+  const {x,y,z}=item;
+  Object.assign(p,{x,y,z,viewZ:z,zone,vx:0,vy:0,grounded:true});
+  return item.id;
+}
+
+// AC: Both levels contain shared blaster upgrades that change gameplay.
+// Behavior: Reach the same pickup together → one player equips it → compare real pulse damage and cadence.
+// @category: core-functionality
+// @dependency: exported geometry, shared simulation
+// @complexity: medium
+// ROI: 9
+test('blaster pickups are exclusive, respawn and give distinct results in Versus',()=>{
+  const hits=[];
+  for(const kind of ['volt','nova']){
+    const w=createWorld(level,'versus'),p=addPlayer(w,'p','One'),q=addPlayer(w,'q','Two');
+    const i=emptyInput(),j=emptyInput(),inputs=new Map([[p.id,i],[q.id,j]]);
+    const id=standOnItem(w,p,kind,'sky');
+    standOnItem(w,q,kind,'sky');
+    tick(w,inputs);
+    assert.equal(p.blaster,kind);
+    assert.equal(q.blaster,'pulse');
+    const ready=snapshot(w).itemTimes[id];
+    assert.ok(ready>w.time);
+    Object.assign(p,{zone:'park',x:0,y:-39.2,z:0,viewZ:0});
+    Object.assign(q,{zone:'park',x:6,y:-39.93,z:0,viewZ:0});
+    Object.assign(i,{...emptyInput(Math.PI/2,-.035),draw:true,fire:true});
+    const events=[];
+    for(let n=0;n<45;n++)events.push(...tick(w,inputs));
+    const pulses=events.filter(e=>e.type==='pulse');
+    assert.ok(pulses.every(e=>e.blaster===kind));
+    hits.push({count:pulses.length,damage:events.find(e=>e.type==='damage').amount});
+    assert.equal(q.health,0);
+    assert.equal(p.tags,1);
+    i.fire=false;
+    w.time=ready;
+    tick(w,inputs);
+    standOnItem(w,q,kind,'sky');
+    tick(w,inputs);
+    assert.equal(q.blaster,kind);
+    restart(w);
+    assert.equal(p.blaster,'pulse');
+    assert.equal(w.itemTimes[id],0);
+  }
+  assert.ok(hits[0].count>hits[1].count && hits[0].damage<hits[1].damage);
+});
+
+// AC: Health packs restore missing Versus health or a solo shield, without wasting a full-health pickup.
+// Behavior: Walk over one at full and low health → recover once → stay within the cap.
+// @category: core-functionality
+// @dependency: shared simulation, room snapshots
+// @complexity: low
+// ROI: 9
+test('health packs heal in the correct zone without being consumed at full health',()=>{
+  for(const [mode,stat] of [['solo','shields'],['versus','health']]){
+    const w=createWorld(level,mode),p=addPlayer(w,'p','One');
+    const inputs=new Map([[p.id,emptyInput()]]);
+    const full=p[stat],id=standOnItem(w,p,'health');
+    tick(w,inputs);
+    assert.equal(w.itemTimes[id],0);
+    p[stat]--;
+    tick(w,inputs);
+    assert.equal(p[stat],full);
+    assert.ok(snapshot(w).itemTimes[id]>w.time);
+    p[stat]--;
+    tick(w,inputs);
+    assert.equal(p[stat],full-1);
+    standOnItem(w,p,'health','sky');
+    tick(w,inputs);
+    assert.equal(p[stat],full);
+  }
+  const w=createWorld(level,'explore'),p=addPlayer(w,'p','One');
+  standOnItem(w,p,'volt');
+  assert.deepEqual(tick(w,new Map([[p.id,emptyInput()]])),[]);
+  assert.equal(p.blaster,'pulse');
+});
+
+// AC: A collected Flux trap works once against a rival, not its owner, a protected player or another floor.
+// Behavior: Collect and deploy → walk over it while protected → trigger once → check credit, expiry and restart.
+// @category: integration
+// @dependency: shared simulation, room snapshots
+// @complexity: medium
+// ROI: 9
+test('Flux traps consume a pickup, respect zones and shields, and award one knockout',()=>{
+  const w=createWorld(level,'versus'),p=addPlayer(w,'a','Earl'),q=addPlayer(w,'b','Two');
+  const i={...emptyInput(),trap:true},inputs=new Map([[p.id,i],[q.id,emptyInput()]]);
+  tick(w,inputs);
+  assert.equal(w.traps?.length,0);
+  standOnItem(w,p,'trap');
+  tick(w,inputs);
+  assert.ok(p.hasTrap);
+  Object.assign(p,{x:0,y:-39,z:0});
+  i.trap=true;
+  tick(w,inputs);
+  assert.ok(!p.hasTrap);
+  assert.equal(snapshot(w).traps[0].owner,p.id);
+  Object.assign(q,{x:p.x,y:p.y,z:p.z,health:40});
+  for(let n=0;n<65;n++)tick(w,inputs);
+  assert.equal(p.health,100);
+  assert.equal(q.health,40);
+  Object.assign(q,{zone:'park',shieldUntil:w.time+.5});
+  tick(w,inputs);
+  assert.equal(w.traps.length,1);
+  const hits=[];
+  for(let n=0;n<80;n++)hits.push(...tick(w,inputs));
+  assert.equal(hits.filter(e=>e.source==='trap').length,1);
+  assert.equal(p.tags,1);
+  assert.equal(q.health,0);
+  assert.equal(w.traps.length,0);
+  standOnItem(w,p,'trap','sky');
+  tick(w,inputs);
+  i.trap=true;tick(w,inputs);
+  assert.equal(w.traps.length,1);
+  w.time+=60;tick(w,inputs);
+  assert.deepEqual(w.traps,[]);
+  restart(w);
+  assert.ok(!p.hasTrap && w.itemTimes.every(t=>t===0));
+});
+
 // AC: The market hurdles are solid but can be jumped.
 // Behavior: Run at a striped barrier → stop at it, or jump across and land beyond it.
 // @category: core-functionality

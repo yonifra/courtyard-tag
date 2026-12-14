@@ -110,16 +110,18 @@ class Park {
 
 async function participant(t,tag,{offline=false,localTLS=false,touch=false}={}) {
   const browser=await launch();
-  t.after(async()=>{
-    try {await Promise.all(browser.contexts().map(context=>context.close()));}
-    finally {await browser.close();}
-  });
+  t.after(async()=>{if(browser.isConnected())await browser.close();});
   const context=await browser.newContext({isMobile:touch,hasTouch:touch,
     viewport:touch?{width:844,height:390}:offline?{width:1366,height:768}:{width:900,height:555},
     offline,ignoreHTTPSErrors:localTLS});
   await context.tracing.start({screenshots:true,snapshots:false,sources:false});
   const p=new Park(await context.newPage(),tag);
-  p.trace=()=>context.tracing.stop({path:join(folder,tag+'.zip')});
+  p.finish=async()=>{
+    try {
+      await context.tracing.stop({path:join(folder,tag+'.zip')});
+      await context.close();
+    } finally {await browser.close();}
+  };
   return p;
 }
 
@@ -232,7 +234,7 @@ test('standalone file works without a network and exposes solo and free walk', {
     await p.page.keyboard.up('w');
     assert.deepEqual(p.requests,[]);
     assert.deepEqual(p.errors,[]);
-  } finally {await p.trace();}
+  } finally {await p.finish();}
 });
 
 // AC: Solo shows warnings and shield loss, then offers another round when tagged out.
@@ -264,7 +266,7 @@ test('offline solo rivals give visible warnings, tag Earl out and allow a clean 
     assert.ok(await p.page.getByText('Dodge!',{exact:true}).isHidden());
     assert.deepEqual(p.errors,[]);
     assert.deepEqual(p.requests,[]);
-  } finally {await p.trace();}
+  } finally {await p.finish();}
 });
 
 // AC: Four friends join by a private invitation and play together in real time.
@@ -370,6 +372,12 @@ test('the unzipped private host synchronizes four separate Chrome players', {tim
     await Promise.all(all.map(p=>p.reached(()=>p.state.players.every(q=>q.health===100))));
     await victim.page.getByText('Knocked out',{exact:true}).waitFor({state:'hidden'});
     assert.equal(await hp.getAttribute('aria-valuenow'),'100');
+    await host.page.keyboard.down('w');
+    await Promise.all(all.map(p=>p.reached(()=>p.state.players[0].blaster==='volt')));
+    await host.page.keyboard.up('w');
+    await host.page.getByText('Volt-16',{exact:true}).waitFor();
+    assert.ok(all.every(p=>p.state.itemTimes.some(t=>t>p.state.time)));
+    await host.snap('upgrade');
     await host.page.keyboard.down('s');
     await host.page.getByRole('button',{name:/Return to park/}).waitFor();
     await host.page.keyboard.up('s');
@@ -383,7 +391,7 @@ test('the unzipped private host synchronizes four separate Chrome players', {tim
     await Promise.all(all.map(p=>p.leave()));
     for (const p of all)assert.deepEqual(p.errors,[]);
     console.log('Versus health, knockout, respawn and lift travel reached all four browsers.');
-  } finally {await Promise.all(all.map(p=>p.trace()));}
+  } finally {await Promise.all(all.map(p=>p.finish()));}
 });
 
 // AC: Players can hold focus while firing and release the buttons in either order.
@@ -434,7 +442,7 @@ test('mouse focus and pulse are independent, including the second held button',{
     await p.page.keyboard.up('z');
     await p.reached(()=>p.state.players[0].focus===0);
     assert.deepEqual(p.errors,[]);
-  } finally {await p.trace();}
+  } finally {await p.finish();}
 });
 
 // AC: A player can sprint, aim and pulse with two thumbs, then release outside the button.
@@ -489,7 +497,7 @@ test('touch players steer pulses without giving up the movement pad', {timeout:1
     await focus.tap();
     await p.reached(()=>p.state.players[0].focus===0);
     assert.deepEqual(p.errors,[]);
-  } finally {await p.trace();}
+  } finally {await p.finish();}
 });
 
 // AC: Touch players can drive with the existing movement pad.
@@ -507,6 +515,11 @@ test('touch driving swaps pulse for a working brake and restores walking on exit
     await p.button('Enter park').tap();
     const drive=await p.approachCar();
     await p.snap('approach');
+    const trap=p.button('Drop trap');
+    assert.equal(await trap.count(),1,'The south path should offer a touch-accessible trap');
+    await trap.tap();
+    await p.reached(()=>p.state.traps.length===1 && !p.state.players[0].hasTrap);
+    await trap.waitFor({state:'hidden'});
     const session=await p.page.context().newCDPSession(p.page);
     const dispatch=(type,...touchPoints)=>session.send('Input.dispatchTouchEvent',{type,touchPoints});
     const stick=await p.page.locator('#pad').boundingBox(),door=await drive.boundingBox();
@@ -534,7 +547,7 @@ test('touch driving swaps pulse for a working brake and restores walking on exit
     await p.button('Pulse').tap();
     await p.reached(()=>p.frames.length>0);
     assert.deepEqual(p.errors,[]);
-  } finally {await p.trace();}
+  } finally {await p.finish();}
 });
 
 // AC: Vercel invitations reach the same four-player Railway room after a network interruption.
@@ -587,5 +600,5 @@ test('the split release keeps invitations on the website and recovers four WSS p
       assert.equal(p.page.url(),url+'/');
       assert.deepEqual(p.errors,[]);
     }
-  } finally {await Promise.all(all.map(p=>p.trace()));}
+  } finally {await Promise.all(all.map(p=>p.finish()));}
 });

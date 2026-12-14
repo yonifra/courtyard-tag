@@ -11,7 +11,13 @@ export const RUN_SPEED = 7.2;
 export const RUSH_TIME = 3.2;
 const DRAW_TIME = .215;
 const QUICK_DRAW = .082;
-const PULSE_INTERVAL = .16;
+export const BLASTERS = {
+  pulse:{name:'Pulse',interval:.16,damage:25,reach:45},
+  volt:{name:'Volt-16',interval:.095,damage:20,reach:58,color:'#48d5ff'},
+  nova:{name:'Nova',interval:.37,damage:55,reach:36,color:'#ff983e'}
+};
+export const ITEM_COLORS={volt:BLASTERS.volt.color,nova:BLASTERS.nova.color,health:'#5bffbc',trap:'#ff6597'};
+export const TRAP_RADIUS=1.35;
 export const BIRD_FLIGHT = 4.8;
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export function ease(t) {
@@ -30,6 +36,21 @@ const slots = [
 ];
 export const TARGET_COUNT = 10;
 export const SHIELDS = 4;
+
+const sites={
+  park:{
+    volt:[[.7,-24],[12,-4],[-17,6],[53,23],[-41,-39]],
+    nova:[[-8,-9],[25,16],[32,-12],[-54,7],[15,39]],
+    health:[[0,1],[18,0],[-29,0],[14,-41],[53,-8],[-24,39]],
+    trap:[[2.2,-13.3],[-38,-15],[-15,-40],[-54,-20],[-46,39]]
+  },
+  sky:{
+    volt:[[-9.28,11.96],[-1.72,-11.96],[-13,0]],
+    nova:[[12.72,11.96],[-12.72,-11.96],[13,0]],
+    health:[[0,9.35],[0,-9.35],[0,0]],
+    trap:[[-10.05,15.64],[10.05,-15.64],[8,0],[-8,0]]
+  }
+};
 
 function orient([x,y,w,d,a,top,bottom]) {
   return {x,y,w,d,c:cos(a),s:sin(a),top,bottom,span:hypot(w,d)};
@@ -64,6 +85,12 @@ export function levelFrom(data) {
     level.parking=data.cars;
     level.pigeons=data.pigeons.map(([x,y,z,angle],id)=>({id,x,y,z,yaw:Math.PI-angle}));
     level.court=levelFrom(data.court);
+    level.items=[];
+    for(const [zone,kinds] of Object.entries(sites)) {
+      const area=zone==='sky'?level.court:level;
+      for(const [kind,points] of Object.entries(kinds))for(const [x,y] of points)
+        level.items.push({id:level.items.length,kind,zone,x,y,z:elevation(area,x,y)});
+    }
   }
   return level;
 }
@@ -103,14 +130,14 @@ function obstructed(level,x,y,z,r,up) {
 }
 
 export function emptyInput(yaw=.98,pitch=-.057) {
-  return {forward:0,right:0,yaw,pitch,run:false,jump:false,draw:false,focus:false,fire:false,tap:false,use:false,brake:false,touch:false};
+  return {forward:0,right:0,yaw,pitch,run:false,jump:false,draw:false,focus:false,fire:false,tap:false,use:false,brake:false,trap:false,touch:false};
 }
 
 export function validInput(data) {
   return !!data && typeof data==='object' && !Array.isArray(data)
     && ['forward','right','yaw','pitch'].every(k=>Number.isFinite(data[k]))
     && abs(data.forward)<=1 && abs(data.right)<=1 && abs(data.yaw)<1e5 && abs(data.pitch)<=1.31
-    && ['run','jump','draw','focus','fire','tap','use','brake','touch'].every(k=>typeof data[k]==='boolean');
+    && ['run','jump','draw','focus','fire','tap','use','brake','trap','touch'].every(k=>typeof data[k]==='boolean');
 }
 
 export function drawProgress(p,input,dt,cooldown=p.cooldown) {
@@ -131,7 +158,7 @@ function player(world,id,name,slot) {
   const [x,y,angle]=area.starts[slot];
   const {yaw,pitch}=emptyInput(angle,versus?-.022:undefined);
   return {id,name,slot,...position(versus?'sky':'park',x,y,elevation(area,x,y),yaw,pitch),
-    tags:0,shieldUntil:0,travelUntil:0,...(versus?{health:MAX_HEALTH,respawnAt:0}:{})};
+    tags:0,shieldUntil:0,travelUntil:0,blaster:'pulse',hasTrap:false,...(versus?{health:MAX_HEALTH,respawnAt:0}:{})};
 }
 
 export function doorAt(level,p) {
@@ -454,8 +481,8 @@ function resolveCharge(world,events) {
 
 export const flying=(world,id)=>world.flights[id]>=0 && world.time-world.flights[id]<BIRD_FLIGHT;
 
-function opponent(world,p,q) {
-  return world.mode==='versus' && q.id!==p.id && q.zone===p.zone && !q.away && !q.respawnAt && world.time>=q.shieldUntil;
+function opponent(world,p,q,zone=p.zone) {
+  return world.mode==='versus' && q.id!==p.id && q.zone===zone && !q.away && !q.respawnAt && world.time>=q.shieldUntil;
 }
 
 function damage(world,p,q,amount,source,events) {
@@ -467,6 +494,7 @@ function damage(world,p,q,amount,source,events) {
   stopCar(world,q);
   q.car=-1;
   q.respawnAt=world.time+2.5;
+  q.blaster='pulse';q.hasTrap=false;
   q.draw=q.focus=q.speed=q.rush=0;
   if(++p.tags===VERSUS_GOAL) {
     world.done=true;
@@ -507,7 +535,7 @@ export function target(world,p,touch=false) {
   const level=areaFor(world.level,p);
   const {eye,dir}=viewpoint(level,p);
   const contact={},origin={x:p.x,y:p.y,z:p.z+1.49};
-  let distance=trace(level,eye,dir,45,.035,null,contact);
+  let distance=trace(level,eye,dir,BLASTERS[p.blaster].reach,.035,null,contact);
   let picked,nearby,bestOffset=Infinity;
   function consider(kind,id,x,y,z,radius) {
     const dx=x-eye[0],dy=y-eye[1],dz=z-eye[2];
@@ -686,11 +714,82 @@ function drive(world,p,input,dt,events) {
   p.yaw=p.heading=car.yaw;p.speed=abs(car.speed);
 }
 
+export function available(world,item) {
+  return world.mode!=='explore' && !(item.kind==='health'&&world.mode==='coop') &&
+    world.time>=world.itemTimes[item.id];
+}
+
+function collect(world,p,events) {
+  for(const item of world.level.items) {
+    const {id,kind,zone,x,y,z}=item;
+    if(zone!==p.zone || !available(world,item) || abs(p.z-z)>.55 || hypot(x-p.x,y-p.y)>1.04)continue;
+    if(!inSight(areaFor(world.level,p),{x,y,z:z+.72},p.x,p.y,p.z+.85))continue;
+    if(kind==='health') {
+      if(world.mode==='solo') {
+        if(p.shields===SHIELDS)continue;
+        p.shields++;
+      } else {
+        if(p.health===MAX_HEALTH)continue;
+        p.health=min(MAX_HEALTH,p.health+50);
+      }
+    } else if(kind==='trap') {
+      if(p.hasTrap)continue;
+      p.hasTrap=true;
+    } else {
+      if(p.blaster===kind)continue;
+      p.blaster=kind;
+    }
+    world.itemTimes[id]=world.time+12;
+    events.push({type:'pickup',round:world.round,player:p.id,kind});
+  }
+}
+
+function dropTrap(world,p,events) {
+  const {zone,x,y,z}=p;
+  if(zone==='sky' && world.mode!=='versus') {
+    events.push({type:'notice',player:p.id,message:'Use your Flux trap near park bots'});
+    return;
+  }
+  p.hasTrap=false;
+  if(world.mode==='versus')p.shieldUntil=0;
+  world.traps=world.traps.filter(t=>t.owner!==p.id);
+  world.traps.push({owner:p.id,zone,x,y,z,expires:world.time+20});
+  events.push({type:'notice',player:p.id,message:'Flux trap active'});
+}
+
+function triggerTraps(world,events) {
+  for(let i=world.traps.length-1;i>=0;i--) {
+    const trap=world.traps[i],owner=world.players.find(p=>p.id===trap.owner);
+    if(!owner||trap.expires<=world.time) {
+      world.traps.splice(i,1);
+      continue;
+    }
+    if(owner.away)continue;
+    const area=areaFor(world.level,trap);
+    const center={x:trap.x,y:trap.y,z:trap.z+.25};
+    const inside=q=>hypot(q.x-trap.x,q.y-trap.y)<=TRAP_RADIUS;
+    if(world.mode==='versus') {
+      const victim=world.players.find(q=>opponent(world,owner,q,trap.zone) && abs(q.z-trap.z)<.6 &&
+        (q.car>=0?overlapsCircle(world.cars[q.car],trap.x,trap.y,TRAP_RADIUS):inside(q)) &&
+        inSight(area,center,q.x,q.y,q.z+.8,.05,world.cars[q.car]));
+      if(!victim)continue;
+      damage(world,owner,victim,65,'trap',events);
+    } else {
+      if(trap.zone!=='park')continue;
+      const bot=world.bots.find(b=>!b.tagged && inside(b) && abs(b.z-trap.z)<2.3 && inSight(area,center,b.x,b.y,b.z));
+      if(!bot)continue;
+      tagBot(world,owner,bot,'trap',events);
+    }
+    world.traps.splice(i,1);
+    if(world.done)break;
+  }
+}
+
 export function createWorld(level,mode='coop') {
   const cars=level.parking.map(parkedCar);
   // Never append moving obstacles to the level shared by all rooms.
   const map={...level,cars,blocks:level.blocks.concat(cars)};
-  return {level:map,mode,cars,players:[],bots:[],flights:[],time:0,round:0,done:false,winner:null};
+  return {level:map,mode,cars,players:[],bots:[],flights:[],itemTimes:[],traps:[],time:0,round:0,done:false,winner:null};
 }
 
 export function addPlayer(world,id,name) {
@@ -708,6 +807,8 @@ export function restart(world) {
   world.cars.forEach((c,i)=>Object.assign(c,parkedCar(world.level.parking[i])));
   world.bots=world.mode==='coop'||world.mode==='solo'?slots.map((_,id)=>({id,tagged:false})):[];
   world.flights=world.level.pigeons.map(()=>-1);
+  world.itemTimes=world.level.items.map(()=>0);
+  world.traps=[];
   world.time=0; world.done=false; world.winner=null;world.round++;
   for (const p of world.players) Object.assign(p,player(world,p.id,p.name,p.slot));
   animateDrones(world);
@@ -734,27 +835,36 @@ export function tick(world,inputs,dt=STEP) {
     if (!input||p.away)continue;
     if(input.use)interact(world,p,input,events);
     if(p.car>=0)drive(world,p,input,dt,events);
-    else move(areaFor(world.level,p),p,input,dt);
-    input.jump=input.use=false;
+    else {
+      move(areaFor(world.level,p),p,input,dt);
+      if(p.grounded && world.mode!=='explore') {
+        if(input.trap && p.hasTrap)dropTrap(world,p,events);
+        collect(world,p,events);
+      }
+    }
+    input.jump=input.use=input.trap=false;
     if(world.done)return events;
   }
   if(world.mode==='solo')moveRivals(world,dt);
+  if(world.traps.length)triggerTraps(world,events);
+  if(world.done)return events;
   for (const p of world.players) {
     const input=inputs.get(p.id);
     if (!input||p.away||p.respawnAt||p.car>=0||world.mode==='explore')continue;
     if (!input.draw) input.tap=false;
     if (p.draw<1 || p.cooldown>0 || !(input.tap||input.fire))continue;
     input.tap=false;
-    p.cooldown=PULSE_INTERVAL;
+    const blaster=BLASTERS[p.blaster];
+    p.cooldown=blaster.interval;
     if(world.mode==='versus')p.shieldUntil=0;
     const hit=target(world,p,input.touch);
     events.push({type:'pulse',round:world.round,player:p.id,zone:p.zone,kind:hit.kind,
-      hit:hit.id,end:hit.end,time:world.time});
+      hit:hit.id,end:hit.end,time:world.time,blaster:p.blaster});
     if (hit.kind==='bird') {
       world.flights[hit.id]=world.time;
     } else if (hit.kind==='player') {
       const other=world.players.find(q=>q.id===hit.id);
-      damage(world,p,other,25,'pulse',events);
+      damage(world,p,other,blaster.damage,'pulse',events);
     } else if (hit.kind==='bot') {
       tagBot(world,p,world.bots[hit.id],'pulse',events);
     }
@@ -765,7 +875,7 @@ export function tick(world,inputs,dt=STEP) {
   return events;
 }
 
-export function snapshot({players,cars,bots,flights,time,done,round,mode,winner}) {
+export function snapshot({players,cars,bots,flights,itemTimes,traps,time,done,round,mode,winner}) {
   const poses=cars.map(({x,y,z,yaw,tilt,bank,speed,steer,travel})=>({x,y,z,yaw,tilt,bank,speed,steer,travel}));
-  return {type:'state',players,cars:poses,bots,flights,time,done,round,mode,winner,host:players[0]?.id};
+  return {type:'state',players,cars:poses,bots,flights,itemTimes,traps,time,done,round,mode,winner,host:players[0]?.id};
 }

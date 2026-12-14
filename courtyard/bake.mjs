@@ -36,6 +36,7 @@ for(let step=0;step<=456;step++) {
   input.yaw=.98+.082*turn;
   input.pitch=-.057-.191*turn;
   for (const e of step?tick(world,inputs):[]) {
+    if(e.type!=='pulse')continue;
     if(e.kind!=='bird'||e.hit!==bird)throw new Error('Choreography missed the bird');
     shots.push(e);fired=t;
   }

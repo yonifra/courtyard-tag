@@ -47,6 +47,14 @@ Tap the viewfinder to toggle focus. Tap the gold button for one pulse or
 hold and drag it to aim and repeat while moving. Release anywhere to stop.
 The arrow button jumps.
 
+Walk over a floating pickup to collect it. Each spot refills after 12
+seconds for the whole room. Blue Volt-16 gives fast light pulses, and
+orange Nova delivers slower, stronger pulses. Green kits restore up to
+50 HP in Versus or one shield cell in solo. They stay put at full health.
+Pink diamonds give a Flux trap. Press T or tap Trap to drop a glowing
+pad. It affects one opponent or bot and expires after 20 seconds. Only
+one of your pads can be active. In solo or Co-op use them in the park.
+
 Eight cars share the street loop. Follow the south path to the crossing
 for the red fastback. White cars on the radar are free. Walk up to one
 and press Q or tap Drive car. W accelerates, S reverses, A/D steer and
@@ -79,7 +87,7 @@ Free walk has no light-tag gameplay.
 Versus is players only, with no bot targets. Start in Sky Court and use
 the lifts to reach the park. Hits in either area cost health. At zero HP
 you are knocked out and come back in the same area after 2.5 seconds.
-Your respawn shield lasts two seconds or until you fire. Each knockout
+Your respawn shield lasts two seconds or until you attack. Each knockout
 earns one point. The first player to seven KOs wins.
 Only the room host restarts a completed round. If the host leaves, the
 longest-connected player takes over. Rejoin with the same invitation.

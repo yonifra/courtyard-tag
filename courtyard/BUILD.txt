@@ -78,6 +78,9 @@ challenge. Exploration is peaceful. Co-op bots follow the shared patrols.
 motion.mjs solves the rig and pigeon poses in the browser.
 The two bake steps sample this motion into a 229-frame Blender performance.
 Run them once after each park rebuild on the newly generated .blend.
-rooms.mjs receives control inputs over /play and computes movement and tags.
+rooms.mjs receives control inputs over /play. world.mjs owns hits,
+respawns, vehicle contacts, item availability and Flux pads. Pickup sites
+are fixed across builds of the same protocol; only their cooldowns and
+active pads need to travel with the room snapshots.
 The client never selects an authoritative score or player position. No
 remote art, tracking, account system or persistent user data is required.

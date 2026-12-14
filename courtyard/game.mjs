@@ -1,6 +1,7 @@
 import ground from './.build/ground.json';
-import {addPlayer, alignCar, areaFor, CAPACITY, carAt, clamp, COLORS, createWorld, doorAt, drawProgress, ease, emptyInput, levelFrom,
-  insideCharge, MAX_HEALTH, PROTOCOL, REJOIN_GRACE_MS, restart, RUN_SPEED, RUSH_TIME, SHIELDS, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
+import {addPlayer, alignCar, areaFor, available, BLASTERS, CAPACITY, carAt, clamp, COLORS, createWorld, doorAt,
+  drawProgress, ease, emptyInput, insideCharge, ITEM_COLORS, levelFrom, MAX_HEALTH, PROTOCOL, REJOIN_GRACE_MS,
+  restart, RUN_SPEED, RUSH_TIME, SHIELDS, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
 import {makeView} from './view.mjs';
 
 const $=id=>document.getElementById(id);
@@ -307,7 +308,7 @@ function errorRoom(message,code) {
 function sendControls() {
   if(mode==='online' && latest && socket?.readyState===WebSocket.OPEN && !world.done) {
     socket.send(JSON.stringify({type:'input',input}));
-    input.tap=input.jump=input.use=false;
+    input.tap=input.jump=input.use=input.trap=false;
     onlineFrame=performance.now();
   }
 }
@@ -349,11 +350,13 @@ function applyState(msg,joining) {
         }
         return {...p};
       }
-      for (const k of ['name','tags','slot','grounded','shieldUntil','travelUntil','away','rush','health'])prior[k]=p[k];
+      for (const k of ['name','tags','slot','grounded','shieldUntil','travelUntil','away','rush','health','blaster','hasTrap'])prior[k]=p[k];
       return prior;
     });
     for (const b of msg.bots)world.bots[b.id].tagged=b.tagged;
     world.flights=msg.flights;
+    world.itemTimes=msg.itemTimes;
+    world.traps=msg.traps;
     world.done=msg.done;world.host=msg.host;world.winner=msg.winner;
   }
   latest=msg;
@@ -416,10 +419,6 @@ function openRoom(hello,attempt=0) {
       clearTimeout(deadline);
       applyState(msg,!!hello.room);
       if(attempt) {attempt=0;toast('Reconnected');}
-    } else if(msg.type==='pulse') {
-      pulse(msg);
-    } else if(msg.type==='damage'||msg.type==='botTag') {
-      damageFeedback(msg);
     } else if (msg.type==='error') {
       errorRoom(msg.message,msg.code);
       if(msg.code==='HOST_CODE' && hello.type==='create') {
@@ -427,7 +426,7 @@ function openRoom(hello,attempt=0) {
         text('connect','Create room');
         $('hostCode').focus();
       }
-    } else if(msg.type==='notice')toast(msg.message);
+    } else gameEvent(msg);
   };
   ws.onclose=event=>{
     clearTimeout(deadline);
@@ -463,13 +462,28 @@ function networkStep(dt) {
   }
 }
 
+function gameEvent(e) {
+  if(e.type==='notice')return toast(e.message);
+  if(e.type==='rival')return rivalPulse(e);
+  if(e.round!==world.round)return;
+  if(e.type==='pickup') {
+    if(e.player!==id)return;
+    chirp(480,1100,.23,.059);
+    if(e.kind==='health')toast(mode==='solo'?'Shield +1':'Health restored');
+    else if(e.kind==='trap')toast(touch.matches?'Flux ready · Tap Trap':'Flux ready · T to drop');
+    else toast(e.kind==='volt'?'Volt-16 · Rapid pulses':'Nova · Heavy pulses');
+  } else if(e.type==='botTag'||e.type==='damage')damageFeedback(e);
+  else if(e.type==='pulse')pulse(e);
+}
+
 function pulse(e) {
   if(e.round!==world.round||e.zone!==me().zone)return;
   const p=world.players.find(a=>a.id===e.player);
   if(!p)return;
   p.draw=1;
   view.pulse(e,p);
-  chirp(860,172,.128,p.id===id?.055:.016);
+  const pitch=e.blaster==='volt'?1210:e.blaster==='nova'?405:860;
+  chirp(pitch,pitch*.2,e.blaster==='nova'?.21:.128,p.id===id?.055:.016);
   if(e.hit!==null){
     if(e.kind==='bird') {
       world.flights[e.hit]=e.time;
@@ -494,7 +508,7 @@ function damageFeedback(e) {
     return;
   }
   if(!to)return;
-  const source=e.source==='car'?'Car KO':'KO';
+  const source=e.source==='car'?'Car KO':e.source==='trap'?'Flux KO':'KO';
   if(e.hit===id) {
     damageUntil=performance.now()+280;
     chirp(215,72,.235,.07);
@@ -504,7 +518,7 @@ function damageFeedback(e) {
     toast(e.health?`${to.name} · ${e.health} HP`:`${source} · ${to.name}  +1`);
     if(!e.health)chirp(540,1370,.38,.064);
   }
-  if(!e.health)view.knockout(e);
+  if(!e.health||e.source==='trap')view.knockout(e);
 }
 
 function rivalPulse(e) {
@@ -587,6 +601,7 @@ function actionButton(key,press) {
 }
 
 actionButton('use',interact);
+actionButton('trap',dropTrap);
 actionButton('focus',()=>{
   touchFocus=!touchFocus;
   updateFocus();
@@ -598,6 +613,13 @@ function trigger() {
   input.touch=!!firePointer||touch.matches;
   input.fire=!!firePointer||mouseFire||keys.has('KeyF');
   if(input.touch)tipUntil=0;
+  sendControls();
+}
+
+function dropTrap() {
+  if(!active()||!me().hasTrap||me().car>=0)return;
+  if(!me().grounded)return toast('Land to drop a trap');
+  input.trap=true;
   sendControls();
 }
 
@@ -648,6 +670,7 @@ window.addEventListener('keydown',e=>{
   if(e.code==='KeyC')copyInvite();
   if(e.code==='KeyI')showInvite();
   if(e.code==='KeyQ')interact();
+  if(e.code==='KeyT')dropTrap();
   if(e.code==='KeyZ')updateFocus();
 });
 window.addEventListener('keyup',e=>{
@@ -816,6 +839,15 @@ function drawRadar(p) {
     radar.fillStyle='#fff9e4';radar.beginPath();radar.roundRect(-5,-9,10,18,3);radar.fill();
     radar.fillStyle='#173033';radar.fillRect(-4,-5,8,4);radar.fillRect(-4,4,8,2);radar.restore();
   }
+  for(const item of level.items)if(item.zone===p.zone && available(world,item)){
+    const x=(item.x-p.x)*k,y=(p.y-item.y)*k;
+    radar.fillStyle=ITEM_COLORS[item.kind];
+    if(item.kind==='health') {
+      radar.fillRect(x-5,y-1.6,10,3.2);radar.fillRect(x-1.6,y-5,3.2,10);
+    } else {
+      radar.save();radar.translate(x,y);radar.rotate(Math.PI/4);radar.fillRect(-3,-3,6,6);radar.restore();
+    }
+  }
   for(const b of world.bots)if(p.zone==='park'&&!b.tagged) {
     const dx=(b.x-p.x)*k,dy=(p.y-b.y)*k;
     const s=Math.max(1,Math.hypot(dx,dy)/113);
@@ -892,6 +924,12 @@ function hud(now) {
   }
   show('radar',mode!=='explore'||sky||driving);
   text('equipLabel',input.draw?'Stow':'Draw');
+  show('trap',p.hasTrap&&!driving);
+  show('loadout',p.blaster!=='pulse');
+  if(p.blaster!=='pulse') {
+    text('loadout',BLASTERS[p.blaster].name);
+    $('loadout').style.color=ITEM_COLORS[p.blaster];
+  }
   if($('focus').getAttribute('aria-pressed')!==String(input.focus))$('focus').setAttribute('aria-pressed',String(input.focus));
   const reticle=!driving && !p.respawnAt && mode!=='explore' && (touch.matches||input.draw||p.draw>.3);
   show('cross',reticle);
@@ -951,12 +989,7 @@ function frame(now) {
       pending+=dt;
       const inputs=new Map([[id,input]]);
       while(pending>=STEP) {
-        for(const e of tick(world,inputs)) {
-          if(e.type==='notice')toast(e.message);
-          else if(e.type==='rival')rivalPulse(e);
-          else if(e.type==='botTag')damageFeedback(e);
-          else pulse(e);
-        }
+        for(const e of tick(world,inputs))gameEvent(e);
         pending-=STEP;
         if(world.done)break;
       }
@@ -974,7 +1007,7 @@ function frame(now) {
 
 async function boot() {
   if (!window.DecompressionStream)throw new Error('Use a recent Chrome, Edge, Safari or Firefox with WebGL 2.');
-  view=await makeView(canvas,(s,n)=>{
+  view=await makeView(canvas,level,(s,n)=>{
     text('loadingText',s);$('progress').style.transform=`scaleX(${n})`;
   });
   home();
