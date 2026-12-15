@@ -1031,20 +1031,35 @@ def bx_wheel(root,side,front,axle):
 
 
 def bx_plate(end,y,z):
+    # Keep the number readable and the blue strip on the viewer's left at both ends.
+    def at(x,h,depth):
+        return (-end*x,y+end*depth,z+h)
+
+    blue='10468F'
     box((0,y,z),(.544,.014,.124),'292D35')
-    box((0,y+end*.01,z),(.526,.009,.111),'E7EBE9')
+    box(at(.024,0,.01),(.478,.009,.111),'FFD108')
+    box(at(-.239,0,.01),(.048,.009,.111),blue)
+    box(at(-.239,.025,.015),(.038,.002,.028),'FFFFFF')
     for s in [-1,1]:
-        box((s*.24,y+end*.017,z),(.042,.006,.109),'244C88')
-        box((s*.24,y+end*.021,z+.007),(.017,.004,.025),'CDD4E9')
-    # Fictional registration in the same narrow, blue-ended plate format as the reference.
-    strokes={'B':['741','12364','46987'],'X':['19','37'],'-':['46'],'1':['428','79'],
-             '9':['9632146'],'8':['123698741','46'],'5':['32146987']}
-    for j,ch in enumerate('BX-1985'):
-        for path in strokes[ch]:
-            def point(d):
-                row,col=divmod(int(d)-1,3)
-                return ((.06*(j-3)+.019*(col-1))*-end,y+end*.019,z+.038*(1-row))
-            for a,b in zip(path,path[1:]):beam(point(a),point(b),.008,.009,'172439')
+        box(at(-.239,.025+s*.009,.0165),(.038,.0015,.003),blue)
+        triangle=[at(-.239+dx,.025+s*dz,.0166) for dx,dz in [(0,.006),(-.0052,-.003),(.0052,-.003)]]
+        for a,b in zip(triangle,triangle[1:]+triangle[:1]):beam(a,b,.0012,.0012,blue)
+
+    # Bake Blender's built-in lettering into the same paint batch as the bumper.
+    font=bpy.data.curves.new('BX plate','FONT')
+    font.resolution_u=4
+    font.space_character=1.06
+    font.offset=.009
+    label=bpy.data.objects.new('BX plate',font)
+    for text,x,h,w,height,ink in [('29-099-85',.024,0,.444,.079,'101214'),('IL',-.239,-.017,.027,.026,'FFFFFF')]:
+        font.body=text
+        mesh=label.to_mesh()
+        xy=np.array([v.co[:2] for v in mesh.vertices])
+        xy=(xy-xy.min(axis=0))/np.ptp(xy,axis=0)-.5
+        geo([at(x+u*w,h+v*height,.016) for u,v in xy],[tuple(f.vertices) for f in mesh.polygons],ink)
+        label.to_mesh_clear()
+    bpy.data.objects.remove(label)
+    bpy.data.curves.remove(font)
 
 
 def bx_cabin(root,paint):
