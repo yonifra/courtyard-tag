@@ -546,7 +546,7 @@ def curls(g,center,radii,hair,count,seed):
         g.oval(pos,(size*.97,size,.96*size),c,7,5)
 
 
-def track_pants(g,s,base,trim):
+def trousers(g,s,base,trim):
     wide=g.name=='Rafi'
     width=1.14 if wide else 1
     if s<0:
@@ -572,11 +572,9 @@ def track_pants(g,s,base,trim):
         return tint(base,shade)
     g.loft([(z,x*s,y,w*width,d*width) for z,x,y,w,d in leg],dye,20,.89)
     if not wide:
-        for delta,color in [(-.01,trim),(.009,'D87381')]:
-            g.cord([((x+w+.001)*s,y+delta,z) for z,x,y,w,d in leg[3:-1]],.0065,color,6)
-        g.loft([(.177,s*.126,.008,.054,.054),(.192,s*.126,.008,.054,.054),
-                (.2,s*.126,.008,.053,.053),(.21,s*.126,.008,.053,.053)],
-               lambda j,i,p:trim if j==2 else base,16)
+        stripe=[((x+w)*s,y,z) for z,x,y,w,d in leg[8:-1]]
+        g.cord(stripe,.011,trim)
+        g.cord([(x+s*.01,y,z) for x,y,z in stripe],.0035,GOLD)
     else:
         g.panel((s*.201,.014,.73),(.036,.131,.155),tint(base,1.19))
         g.panel((s*.206,.013,.781),(.042,.139,.052),tint(base,1.36))
@@ -601,13 +599,8 @@ def jacket(g,body,trim,zipper):
         for i in range(32):
             a=tau*i/32
             fold=.004*sin(4*a+.95*j)*sin(j*pi/17)
-            x=(w+fold)*sin(a)
-            y=-(d+fold)*cos(a)
-            if g.name=='Rafi':
-                x*=1.08
-                y*=1.13
-            elif 10<=j<=12 and y<0:
-                y-=.014*cos(a)
+            x=(w+fold)*sin(a)*1.08
+            y=-(d+fold)*cos(a)*1.13
             row.append((x,y,z+.009*sin(3*a)*sin(pi*j/17)))
         rings.append(row)
         zipline.append((0,row[0][1]-.006,z))
@@ -629,74 +622,184 @@ def jacket(g,body,trim,zipper):
     g.panel((0,-.134,1.48),(.014,.01,.037),zipper)
 
 
-def sleeve(g,s,c,trim,second):
+def dress_sleeve(g,s,cloth,trim):
     g.part='arm'
-    path=[(.932,.266,-.071,.035,.042),(.946,.265,-.065,.036,.044),
-          (.992,.263,-.055,.038,.046),(1.005,.262,-.05,.043,.05),
-          (1.02,.263,-.047,.053,.057),(1.046,.262,-.049,.058,.064),(1.062,.262,-.043,.054,.06),
+    path=[(.934,.266,-.067,.045,.049),(.941,.266,-.066,.047,.051),
+          (.993,.263,-.054,.048,.052),(1.009,.262,-.049,.049,.054),
+          (1.025,.262,-.044,.05,.055),(1.062,.262,-.034,.053,.058),
           (1.136,.256,-.008,.061,.068),(1.201,.251,.012,.058,.061),(1.217,.25,.012,.064,.064),
           (1.235,.248,.011,.062,.065),(1.255,.247,.01,.059,.061),(1.279,.246,.006,.067,.067),
           (1.336,.238,.002,.067,.07),(1.387,.229,.002,.071,.08),(1.429,.224,0,.076,.081),
-          (1.467,.213,0,.078,.083),(1.508,.209,.001,.073,.079),(1.538,.196,0,.056,.068),
-          (1.552,.178,0,.033,.046)]
+          (1.467,.213,0,.078,.083),(1.508,.209,.001,.075,.081),(1.533,.201,0,.064,.074),
+          (1.544,.18,0,.045,.063)]
     def dye(j,i,p):
-        if j<=3:return trim
-        if j in [6,8,11,13]:return tint(c,.83)
-        return tint(c,.976+.039*cos(i+j*.7))
+        if j<=1:return IVORY
+        return tint(cloth,.87 if j in [7,10,17] else .99+.035*cos(i+j*.7))
     g.loft([(z,x*s,y,w,d) for z,x,y,w,d in path],dye,18)
-    for j in (1,13):
-        a,b=path[j:j+2]
-        for f,ink in [(.17,second),(.6,trim)]:
-            z,x,y,w,d=(lo+f*(hi-lo) for lo,hi in zip(a,b))
-            g.loft([(z+t,s*x,y,w+.007,d+.008) for t in [0,.009]],ink,18)
+    for z,h,ink in [(.943,.054,trim),(.947,.006,GOLD),(.975,.021,GOLD),(1.004,.006,GOLD),(1.017,.006,GOLD)]:
+        r=.052 if ink==trim else .054
+        g.loft([(t,.264*s,-.065+.28*(t-.943),r,r+.005) for t in [z,z+h]],ink,20)
+    for j in range(3):
+        g.oval((s*.314,-.046+.006*j,.957+j*.02),(.005,.006,.006),GOLD,8,5)
+
+
+def dress_boot(g,s):
+    x=.126*s
+    g.part='leg'
+    g.loft([(.003,x,-.06,.067,.139),(.012,x,-.06,.073,.148),(.032,x,-.06,.073,.148),
+            (.038,x,-.06,.07,.146)],'13151A',22,.74)
+    g.loft([(.038,x,-.06,.07,.145),(.061,x,-.06,.07,.144),(.081,x,-.056,.068,.139),
+            (.098,x,-.032,.062,.105),(.127,x,-.004,.061,.082),(.16,x,.003,.065,.076),
+            (.18,x,.006,.063,.07),(.196,x,.008,.058,.065),
+            (.242,x,.006,.074,.078),(.302,x,.009,.077,.081),(.37,.118*s,.013,.075,.08),
+            (.381,.118*s,.013,.08,.083),(.408,.118*s,.013,.079,.083)],
+           lambda j,i,p:'18191D' if j in (0,6,7,11,12) else '2B2B2E',22,.8)
+    g.panel((s*.198,.009,.393),(.008,.031,.016),'BD9045')
+
+
+def rank_star(g,center,r):
+    x,y,z=center
+    outline=[]
+    for i in range(10):
+        d=r if i%2==0 else r*.45
+        outline.append((-d*sin(i*pi/5),d*cos(i*pi/5)))
+    g.surface([[(x+dx*k,y-r*depth,z+dz*k) for dx,dz in outline]
+               for k,depth in [(1,0),(1,.12),(.15,.44)]],
+              lambda j,i,p:['9D6827',GOLD,'FFE49D'][j])
+
+
+def peaked_cap(g,eye,hair,cloth,trim):
+    g.oval((0,.011,eye+.011),(.089,.094,.122),hair,24,13)
+    curls(g,(0,.103,eye-.059),(.066,.052,.056),hair,22,11)
+    for s in [-1,1]:
+        for j in range(4):
+            g.cord([(s*.064,-.092,eye+.06+j*.01),(s*.083,-.049,eye+.013+j*.012),
+                    (s*.083,.024,eye+.012+j*.01),(s*.05,.087,eye-.039+j*.012)],
+                   [.006,.011,.014,.013],tint(hair,1+j*.12),8)
+        g.oval((s*.088,-.055,eye-.034),(.006,.006,.006),GOLD,9,5)
+    crown=[]
+    for width,depth,h,tilt in [(.099,.117,.042,.015),(.103,.12,.047,.015),(.104,.12,.09,.016),
+                               (.109,.122,.094,.016),(.138,.148,.13,.039),(.14,.151,.14,.039),
+                               (.127,.137,.148,.035),(.091,.102,.151,.021),(.021,.027,.154,.005)]:
+        crown.append([(width*sin(a),-.02-depth*cos(a),eye+h+tilt*cos(a)) for a in [tau*i/48 for i in range(48)]])
+    g.surface(crown,lambda j,i,p:[INK,trim,trim,tint(cloth,.76),cloth,cloth,tint(cloth,1.16),cloth,cloth][j])
+    for j in [1,2,5]:g.cord(crown[j]+crown[j][:1],.0027,GOLD)
+    # Keep the centre of the visor above the brows at portrait scale.
+    visor=[]
+    for f in [0,.3,.72,.98,1]:
+        row=[]
+        for i in range(-16,17):
+            t=i/16
+            row.append((.103*t,-.038-(.099+.071*f)*sqrt(1-.96*t*t),eye+.061-.027*t*t-.018*f))
+        visor.append(row)
+    g.surface(visor,'171A20',False,False)
+    g.cord(visor[-1],.004,'10131C')
+    g.cord(visor[2],.0023,GOLD)
+    for j in range(2):
+        g.cord([(.104*sin(t),-.02-.124*cos(t),eye+.052+.014*cos(t)+.007*j)
+                for t in [i*pi/32 for i in range(-15,16)]],.0042,GOLD,7)
+    for s in [-1,1]:
+        g.oval((.104*s,-.034,eye+.06),(.006,.012,.012),GOLD)
+    g.oval((0,-.16,eye+.132),(.036,.009,.036),INK,22,8,(-.41,0,0))
+    rank_star(g,(0,-.171,eye+.133),.029)
+    for s in [-1,1]:
+        for i in range(5):
+            a=.3+.29*i
+            g.oval((s*.04*sin(a),-.17,eye+.132-.037*cos(a)),(.004,.003,.009),
+                   GOLD,8,5,(0,s*(1.19-a),0))
+
+
+def dress_coat(g,cloth,trim):
+    g.part='torso'
+    profile=[(.852,.22,.147),(.864,.221,.149),(.945,.211,.145),(1.053,.185,.127),
+             (1.118,.16,.115),(1.173,.153,.111),(1.226,.167,.12),(1.285,.186,.135),
+             (1.367,.202,.154),(1.436,.213,.144),(1.494,.235,.124),(1.528,.23,.101),
+             (1.549,.165,.088),(1.567,.102,.077),(1.582,.077,.073)]
+    g.loft([(z,0,0,w,d) for z,w,d in profile],lambda j,i,p:tint(cloth,.94+.055*cos(4*i*pi/20)),40)
+    levels,widths,depths=zip(*profile)
+    def front(x,z,lift=.005):
+        w=np.interp(z,levels,widths)
+        d=np.interp(z,levels,depths)
+        return (x,-d*sqrt(max(0,1-(x/w)**2))-lift,z)
+    def facing(rows,c,lift):
+        # Follow every bend of the tunic so the chest cannot clip the lapels.
+        zs,left,right=zip(*rows)
+        points=[]
+        for z in sorted(set(zs).union(h for h in levels if zs[0]<h<zs[-1])):
+            a,b=np.interp(z,zs,left),np.interp(z,zs,right)
+            points.append([front(a+(b-a)*i/5,z,lift) for i in range(6)])
+        g.surface(points,c,False,False)
+    # Ivory shirt, tie and overlapping notched lapels.
+    g.loft([(1.556,0,0,.117,.081),(1.57,0,-.004,.097,.079),(1.591,0,-.006,.076,.072)],IVORY,32)
+    facing([(1.31,-.01,.01),(1.44,-.052,.052),(1.535,-.078,.078),(1.573,-.061,.061)],IVORY,.006)
+    facing([(1.318,-.005,.005),(1.4,-.022,.022),(1.49,-.012,.012),(1.523,-.021,.021),
+            (1.539,-.015,.015)],'202326',.011)
+    for s in [-1,1]:
+        lapel=[(1.282,.002,.009),(1.364,.018,.065),(1.464,.048,.134),
+               (1.482,.056,.094),(1.494,.061,.14),(1.548,.076,.116),(1.571,.062,.085)]
+        facing([(z,*sorted((s*a,s*b))) for z,a,b in lapel],'334334',.016)
+        g.cord([front(s*b,z,.018) for z,_,b in lapel],.0026,'AC985D')
+        facing([(1.474,*sorted((s*.033,s*.037))),(1.54,*sorted((s*.013,s*.069))),
+                (1.578,*sorted((s*.052,s*.066)))],'FFF6DC',.019)
+        for z in [1.038,1.177,1.241,1.305]:
+            g.oval(front(s*.051,z,.009),(.011,.006,.011),GOLD,12,6)
+        for z,x in [(.977,.118),(1.353,.127)]:
+            pts=[front(s*(x+.048*i/5),z-.014*(1-abs(i)/5),.007) for i in range(-5,6)]
+            g.cord(pts,.006,tint(cloth,.7))
+            g.oval(front(s*x,z-.026,.012),(.008,.005,.008),GOLD,9,5)
+        tilt=(.2,s*.13,0)
+        g.panel((s*.179,-.016,1.55),(.152,.105,.04),GOLD,tilt)
+        g.panel((s*.179,-.021,1.552),(.141,.107,.031),trim,tilt)
+        for j in range(4):
+            x=.131+j*.032
+            rank_star(g,(s*x,-.077,1.542+(.179-x)*.13),.013)
+        seam=[front(s*.188*i/16,1.382+.147*(i/16)**1.6) for i in range(17)]
+        g.cord([(x,-y,z) for x,y,z in seam],.003,'BEA462')
+        g.panel((s*.178,.039,1.55),(.14,.01,.022),trim,tilt)
+        g.oval((s*.178,.046,1.551),(.009,.004,.009),GOLD,9,5)
+    g.cord([(0,d+.001,z) for z,_,d in profile],.002,tint(cloth,.69))
+    for z,h,c in [(1.086,.066,'202126'),(1.092,.004,'986B34'),(1.14,.004,'986B34')]:
+        pad=.009 if h>.01 else .012
+        g.loft([(v,0,0,np.interp(v,levels,widths)+pad,np.interp(v,levels,depths)+pad)
+                for v in [z,z+h]],c,36)
+    for s in [-1,1]:
+        g.panel((s*.089,.108,1.118),(.026,.017,.07),'28262B',(0,0,-s*.45))
+        g.oval((s*.089,.119,1.117),(.006,.004,.006),GOLD,8,5)
+    g.panel((0,-.133,1.117),(.103,.014,.065),GOLD)
+    g.panel((0,-.142,1.117),(.076,.006,.042),INK)
+    rank_star(g,(0,-.147,1.117),.019)
+    # Silk ribbons on the left, looped gold dress cords on the right.
+    g.part='Chest'
+    for row,colors in enumerate([('922D40',IVORY,'418F9B'),('325B8F','E8AC43','B73751')]):
+        for j,c in enumerate(colors):
+            x=.108+j*.023
+            g.panel(front(x,1.373+row*.018,.014),(.023,.009,.016),c,(0,0,.58+j*.12))
+    for x,c in [(.106,'39758A'),(.14,trim)]:
+        g.panel(front(x,1.309,.013),(.026,.012,.044),c,(0,0,.6))
+        g.oval(front(x,1.276,.017),(.016,.006,.018),GOLD,12,7,(0,0,.6))
+    for j in range(2):
+        loop=[]
+        for i in range(21):
+            a=i*pi/20
+            loop.append((-.155-.074*cos(a),-.069-.091*sin(a/2)**.7,
+                         1.437+.097*(1-i/20)**3-(.095+j*.022)*sin(a)))
+        g.cord(loop,.0055,GOLD,7)
+    g.oval((-.081,-.164,1.438),(.011,.006,.011),GOLD)
 
 
 def noa(g):
     skin,hair='995335','281B2A'
+    cloth,trim='505F3E','982E47'
     eye,_=face(g,skin,hair)
-    berry,plum='CE285D','382547'
-    g.oval((0,.011,eye+.011),(.089,.094,.122),hair,24,13)
-    g.oval((0,-.019,eye+.078),(.094,.118,.076),hair,24,12)
-    for s in [-1,1]:
-        curls(g,(s*.112,.035,eye+.099),(.087,.09,.093),hair,52,18+s)
-        for j in range(5):
-            x=s*(.022+j*.012)
-            g.cord([(x,-.115+j*.005,eye+.067),(x,-.101+j*.005,eye+.104),
-                    (s*.083,-.049,eye+.135-j*.006),(s*.104,.014,eye+.101)],
-                   [.01,.016,.018,.021],tint(hair,1.24+j*.07),8)
-        for j in range(3):
-            g.cord([(s*.077,-.068+j*.016,eye+.051),(s*.083,-.071+j*.015,eye+.019),
-                    (s*.079,-.076+j*.015,eye-.009),(s*.085,-.072+j*.016,eye-.021)],
-                   [.01,.009,.005,.001],hair)
-        g.cord([(s*(.09+.015*cos(j*tau/20)),-.05,eye-.057+.025*sin(j*tau/20))
-                for j in range(21)],.0026,GOLD,6)
-        g.oval((s*.088,-.055,eye-.034),(.006,.006,.006),GOLD,9,5)
-    band=[]
-    for z in [.035,.04,.064,.069]:
-        band.append([(.106*sin(t),-.011-.139*cos(t),eye+z+.026*cos(t)) for t in [tau*i/40 for i in range(40)]])
-    g.surface(band,lambda j,i,p:IVORY if j in (0,3) else GOLD,caps=False)
-    g.oval((.057,-.126,eye+.078),(.016,.013,.018),GOLD)
-    for j in [-1,1]:
-        g.oval((.065+.022*j,-.137,eye+.099),(.017,.01,.034),GOLD,12,7,(0,.65*j,0))
+    peaked_cap(g,eye,hair,cloth,trim)
     neck(g,skin,.059)
-    jacket(g,berry,IVORY,GOLD)
-    g.part='Chest'
-    # A twin-stripe varsity number on the back; a wing patch on the front.
-    for s in [-1,1]:
-        x=.045*s
-        for off,c,r in [(.005,plum,.018),(.013,IVORY,.012)]:
-            g.cord([(x+.031,.126+off,1.409),(x,.133+off,1.433),(x,.138+off,1.405),
-                    (x,.141+off,1.36),(x,.132+off,1.31),(x,.119+off,1.261)],r,c,8)
-            g.cord([(x-.026,.119+off,1.261),(x+.028,.119+off,1.261)],r,c,8)
-    for j in range(3):
-        g.cord([(.049,-.155,1.38+j*.023),(.076,-.148,1.381+j*.023),
-                (.106+j*.01,-.134+j*.007,1.394+j*.025)],[.006,.008,.001],GOLD if j==2 else IVORY,7)
+    dress_coat(g,cloth,trim)
     for s in [-1,1]:
         g.side='L' if s>0 else 'R'
-        sleeve(g,s,'FFE6BA',berry,plum)
+        dress_sleeve(g,s,cloth,trim)
         hand(g,s,skin)
-        track_pants(g,s,plum,IVORY)
-        sneakers(g,s,berry,IVORY,'68E1CB')
+        trousers(g,s,'343D32',trim)
+        dress_boot(g,s)
 
 
 def bucket_hat(g,eye):
@@ -799,7 +902,7 @@ def rafi(g):
                 [(.951,-.063,.035),(.961,-.06,.038),(.993,-.052,.041),(1.007,-.046,.042)]],
                lambda j,i,p:[INK,INK,GOLD,INK][j],18)
         hand(g,s,skin)
-        track_pants(g,s,'173449',teal)
+        trousers(g,s,'173449',teal)
         sneakers(g,s,'173347','E6DCBD',GOLD)
     courier_pack(g)
 
@@ -926,6 +1029,7 @@ def lineup(scene,rigs):
     rigs[1].select_set(True)
     rigs[1]['Age']=55
     rigs[1]['Look']='White singlet, field shorts, striped sock on the left forearm'
+    rigs[2]['Role']='Army general'
     for screen in bpy.data.screens:
         for area in screen.areas:
             if area.type=='VIEW_3D':

@@ -10,7 +10,7 @@ The instructions below are for the self-hosted Giborei_Israel_Host.zip.
 Private multiplayer (up to four players, including the host)
 
 Each seat has a character in both Co-op and Versus: Earl, Victor, Noa
-and Rafi, in that order. Enter your own display name or leave it blank
+(the army general) and Rafi. Enter your own display name or leave it blank
 to use the character's name. Find your portrait beside "(you)" in the
 player list. Everyone has the same abilities. You keep your character
 on a rematch or automatic reconnect. If someone leaves, the next player
