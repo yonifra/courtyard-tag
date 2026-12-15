@@ -46,7 +46,7 @@ filesystem access. Rooms, names and scores exist in memory only. An empty
 room expires in two minutes. Restarting the server clears all invitations.
 
 Room chat (Co-op and Versus): press T or tap the speech bubble. Type
-your message, then press Enter or tap Send. Esc or the X cancels it.
+your message, then press Enter or tap Send. Esc or the close button cancels it.
 Everyone connected to the room sees it below the player list, even
 across the park and Sky Court. The game keeps running while you type.
 Messages are limited to 160 characters and five per five seconds.
@@ -70,6 +70,10 @@ Use the same control again or press Jump to stand when there is room.
 Both stances slow you down and lower the camera. In Versus, cover that
 blocks a rival's view also hides your name and radar dot on foot.
 Co-op teammates still see each other's markers.
+Look for tiled planter corners on the plaza, the south garden path and
+the two service lanes. Crawl behind the lawn rocks or under the raised
+flower beds by the plaza, citrus market and skate lane. In Sky Court,
+crouch under the tall red beds or crawl under the lower green ones.
 
 Walk over gear to add it without changing your selection. Press 1-5 or
 tap a slot to switch: 1 Pulse, 2 Volt-16, 3 Nova, 4 Barrett, 5 Bazooka.

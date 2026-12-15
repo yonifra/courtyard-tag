@@ -593,6 +593,7 @@ def run():
     furnish()
     apartments()
     street_circuit()
+    garden_cover()
     deliver()
 
 
@@ -2393,6 +2394,80 @@ def planting():
             spray(p,u(0,pi),h*1.91,h,.017,'tuft',shade)
 
 
+def planter_screen(width,h,tile,gap=0):
+    depth=1.52 if gap else .78
+    if gap:
+        # Separate piers and lintel keep the opening traversable from either side.
+        for s in (-1,1):
+            x=s*(width/2-.27)
+            box((x,0,gap/2-.04),(.43,depth-.13,gap+.08),'F0D8B3','lime')
+            for j in range(1,ceil(gap/.34)):
+                box((x,0,gap*j/ceil(gap/.34)),(.44,depth-.12,.017),'AD8E6D')
+            box((x,0,.061),(.51,depth-.04,.174),'BB8059','lime')
+            box((x,0,gap-.084),(.5,depth-.04,.127),tile)
+            block(x,0,.5,depth-.04,h)
+    bottom=gap if gap else -.09
+    block(0,0,width,depth,h,bottom)
+    box((0,0,(h-.09+bottom)/2),(width-.076,depth-.076,h-.09-bottom),'DAB891','kurkar')
+    box((0,0,bottom+.053),(width,depth,.106),'9A694B','wood')
+    box((0,0,h-.05),(width,depth,.1),'FFE8C2','lime')
+    box((0,0,h+.004),(width-.21,depth-.19,.014),'503A26','loam')
+    for sign in (-1,1):
+        y=sign*(depth/2-.027)
+        box((0,y,h-.194),(width-.09,.033,.158),tile)
+        for k in range(-3,4):
+            x=k*.136
+            box((x,y+sign*.019,h-.194),(.074,.012,.074),'FFDE85' if k%2 else 'FFF1CB',
+                axes=(V((.707,0,.707)),Y,V((-.707,0,.707))))
+        if gap:
+            for j in range(2):
+                box((0,y,h-.322-j*.088),(width-.138,.036,.074),'B07C51','wood')
+        else:
+            for j in range(1,ceil(width/.68)):
+                x=width*(j/ceil(width/.68)-.5)
+                box((x,y,(h-.28)/2),(.019,.026,h-.29),'B58D68')
+    count=ceil(width*4)
+    for i in range(count):
+        x=(width-.4)*((i+.5)/count-.5)
+        for side in (-1,1):
+            y=side*(depth/2-.2)
+            leaf=.27+.09*sin(i*4.5+side)
+            for k in range(3):
+                spray((x,y,h-.03),i*2.17+k*2.09,.61,leaf,.19,'shrub',
+                      ('93B072','C1CF7D','82A578')[k])
+            if i%3:
+                bloom=V((x+.043*cos(i),y+side*.078,h+leaf-.042))
+                pipe((x,y,h+.019),bloom,.009,'69884D',sides=4)
+                for j in range(5):
+                    angle=i+tau*j/5
+                    petal=bloom+.046*V((cos(angle),sin(angle),.36*side*sin(angle)))
+                    oval(petal,(.036,.036,.025),'FFC04A' if i%2 else 'F06E52',n=5,levels=2)
+                oval(bloom+Z*.019,(.031,.031,.026),'FFE195',n=5,levels=2)
+
+
+def garden_cover():
+    # These pockets are in game metres, outside the traffic lanes and lift approaches.
+    with frame(zero,rigid=True):
+        with part(garden,'Planter corners / plaza, garden path and service lanes'):
+            for x,y,z,a in [(22,2.4,.042,0),(-19,-14,0,pi),(-46,-28,0,pi/2),(45.7,-27.4,0,pi/2)]:
+                with frame((x,y,z),a):
+                    planter_screen(3.8,1.48,'24766E')
+                    with frame((1.51,1.42,0),pi/2):
+                        planter_screen(2.05,.91,'24766E')
+        with part(garden,'Raised beds / plaza, citrus market and skate lane'):
+            for x,y,z,tile in [(15,5,0,'23776F'),(-14.5,46.5,.064,'C55535'),(27,-46.65,.064,'34788E')]:
+                with frame((x,y,z)):
+                    planter_screen(3.8,1.44,tile,.91)
+        with part(greens,'Lawn / limestone outcrops'):
+            for cx,cy,a in [(-33.4,2.6,.41),(.35,7.6,-.27)]:
+                for offset,r,h in [(-1.12,.7,.71),(0,.84,.94),(1.19,.68,.78)]:
+                    x=cx+offset*cos(a)
+                    y=cy+offset*sin(a)+.3*abs(offset)
+                    with frame((x,y,hill(x/PLAN_SCALE,y/PLAN_SCALE)),a):
+                        rock((0,0,-.022),r,.81,h)
+                        block(0,0,r*1.77,r,h-.025,radius=True)
+
+
 def lift(x,y,z,yaw):
     with frame((x,y,z),yaw,rigid=True):
         nav['doors'].append([*world((0,-.91,0)),round(pi-heading,6)])
@@ -2536,6 +2611,12 @@ def sky_court():
         for j,x in enumerate((-11,0,11)):
             with frame((x,18.622*s,floor),0 if s==1 else pi):
                 suite(k*3+j,colors[k*3+j])
+    with part(suites,'Sky Court / raised gardens'):
+        for s in (-1,1):
+            with frame((-8*s,5.65*s,0)):
+                planter_screen(3.64,1.44,'24766E',.91)
+            with frame((13*s,5.65*s,0)):
+                planter_screen(3.64,2.05,'C55535',1.52)
     nav['starts']=[[-9.28,13.86,pi],[-1.72,-13.86,0],[12.72,13.86,pi],[-12.72,-13.86,0]]
 
 

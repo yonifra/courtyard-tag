@@ -93,6 +93,10 @@ boxes per room; don't also bake the parked cars into the static blocks.
 Planted borders and hedges carry a trailing "brush" in ground.json.
 They still block walkers and light tags, but not cars or driving cameras.
 Low solid props support wheels relative to the ground beneath them.
+garden_cover() adds the outdoor planter corners, passages and lawn
+rocks in game metres. sky_court() places matching raised gardens in
+the second scene. Keep the two support blocks separate from the raised
+bed so the walking model can resolve the opening below it.
 Hide the Earl and Pulse collections for environment-only views.
 
 Simulation: world.mjs runs locally for solo and on the server for private

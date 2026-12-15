@@ -170,6 +170,45 @@ test('low players fit behind cover without becoming invisible in the open',()=>{
   }
 });
 
+// AC: The level has usable hiding spots that fit a crouching or crawling character.
+// Behavior: Enter the open ends of the raised planters → stay low inside → get out and stand.
+// @category: integration
+// @dependency: exported geometry, shared movement
+// @complexity: medium
+// ROI: 9
+test('real park, street and Sky Court passages allow the right stance through both openings',()=>{
+  for(const [zone,x,y,stance] of [
+    ['park',15,5,'crawl'],['park',-14.5,46.5,'crawl'],['park',27,-46.65,'crawl'],
+    ['sky',-8,5.65,'crawl'],['sky',8,-5.65,'crawl'],['sky',13,5.65,'crouch'],['sky',-13,-5.65,'crouch']
+  ]) {
+    const w=createWorld(level,'explore'),p=addPlayer(w,'a','One');
+    const dir=Math.sign(y),yaw=dir>0?0:Math.PI,start=y-dir*2;
+    const z=elevation(zone==='park'?level:level.court,x,start);
+    Object.assign(p,{x,y:start,zone,z,viewZ:z,yaw,heading:yaw});
+    const input={...emptyInput(yaw,0),forward:1},inputs=new Map([[p.id,input]]);
+    const progress=()=>dir*(p.y-y);
+    const step=()=>tick(w,inputs);
+    for(let j=0;j<65;j++)step();
+    assert.ok(progress()< -1,`No cover at ${zone} ${x}, ${y}`);
+    if(stance==='crawl') {
+      input.stance='crouch';
+      for(let j=0;j<40;j++)step();
+      assert.ok(progress()< -1);
+    }
+    input.stance=stance;
+    for(let j=0;j<150&&progress()<0;j++)step();
+    assert.ok(progress()>=0,`Blocked entering ${zone} ${x}, ${y}`);
+    input.stance='stand';
+    step();
+    assert.equal(p.stance,stance);
+    for(let j=0;j<130&&progress()<1.2;j++)step();
+    assert.ok(progress()>=1.2,`Blocked leaving ${zone} ${x}, ${y}`);
+    input.stance='stand';
+    step();
+    assert.equal(p.stance,'stand');
+  }
+});
+
 // AC: The new streets form an unbroken circuit, including the raised shortcuts.
 // Behavior: Sprint from spawn → cross a speed pad → circle the buildings and return to the park.
 // @category: integration
