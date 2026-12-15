@@ -76,9 +76,14 @@ throw it toward the reticle, even with an empty blaster. The red ring
 marks its burst. It can knock out nearby rivals, tag bots and damage
 cars, but not teammates. It is separate from the pink Flux trap.
 
-Eight cars share the street loop. Follow the south path to the crossing
-for the beige 1985 Citroën BX. White cars on the radar are free. Walk up to one
-and press Q or tap Drive car. W accelerates, S reverses, A/D steer and
+Eight cars share the street loop. At the start of a round, look for the
+silver 1988 SEAT Málaga at the east end of the citrus market, the dark
+blue two-door Peugeot 206 at the west end of Skate Lane and the grey
+1999 Hyundai Accent at the north end of the bus promenade. The beige
+1985 Citroën BX is still at the south crossing.
+
+White cars on the radar are free. Walk up to one and press Q or tap
+Drive car. W accelerates, S reverses, A/D steer and
 Space brakes. On touch, use the pad to drive and steer, pull back to
 reverse, and hold Brake to stop. Look around with the mouse or a swipe.
 Press Q or tap Exit car to park and step out. Drive over curbs, low

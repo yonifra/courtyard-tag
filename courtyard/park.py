@@ -10,7 +10,7 @@ from math import sin, cos, pi, tau, sqrt, exp, atan2, radians, ceil
 from pathlib import Path
 
 import bpy
-from mathutils import Vector as V, Matrix
+from mathutils import Vector as V, Matrix, geometry
 import numpy as np
 
 
@@ -887,7 +887,7 @@ def wheel(root,side,end,spokes):
         disc(.151,.154,.034,'303741')
 
 
-def car_root(x,y,angle,name):
+def car_root(x,y,angle,name,**model):
     index=len(nav['cars'])
     home=world((x,y,.008))
     nav['cars'].append([round(home.x,5),round(home.y,5),-angle])
@@ -897,6 +897,9 @@ def car_root(x,y,angle,name):
     root.rotation_euler.z=angle
     root.empty_display_size=.1
     root['carIndex']=index
+    if model:
+        nav['cars'][-1].append(dict(name=name,**model))
+        root['model']=name
     park_meshes.append(root)
     return root
 
@@ -990,25 +993,69 @@ def car(x,y,angle,shade,wagon=False):
         for end in [-1,1]:wheel(root,side,end,6 if wagon else 5)
 
 
-def bx_wheel(root,side,front,axle):
-    x,y,z=side*axle[0],axle[1],.297
+def road_wheel(root,side,front,axle,radius,cover):
+    x,y,z=side*axle[0],axle[1],radius
     name=('front' if front else 'rear')+('Right' if side>0 else 'Left')
     with moving_part(circuit,root,name,(x,y,z)):
+        steps=48 if cover=='bx' else 32
         def disc(a,b,r,color,r2=None):
-            pipe((x+a*side,y,z),(x+b*side,y,z),r,color,sides=40,end=r2)
-        # Rounded shoulders, fine grooves, rolled rim and the twelve recessed oval vents.
+            pipe((x+a*side,y,z),(x+b*side,y,z),r,color,sides=40 if cover=='bx' else 28,end=r2)
+        # Keep the spin pivot at the actual tyre radius, including on the smaller saloons.
         profile=[(-.076,.244),(-.079,.269),(-.064,.29),(-.051,.297),(-.03,.297),
                  (-.028,.292),(-.024,.297),(.021,.297),(.024,.292),(.027,.297),
                  (.054,.297),(.071,.287),(.08,.268),(.084,.229),(.081,.205),(.084,.198)]
-        pts=[(x+side*d,y+r*cos(tau*j/48),z+r*sin(tau*j/48)) for d,r in profile for j in range(48)]
+        profile=[(d,r+(radius-.297)*max(0,(r-.244)/.053)) for d,r in profile]
+        pts=[(x+side*d,y+r*cos(tau*j/steps),z+r*sin(tau*j/steps))
+             for d,r in profile for j in range(steps)]
         faces=[]
-        for k in range(0,len(pts)-48,48):
-            for j in range(48):
-                a,b=k+j,k+(j+1)%48
-                faces.append((a,b,b+48,a+48)[::side])
+        for k in range(0,len(pts)-steps,steps):
+            for j in range(steps):
+                a,b=k+j,k+(j+1)%steps
+                faces.append((a,b,b+steps,a+steps)[::side])
         geo(pts,faces,'24282D',soft=True)
         disc(-.076,.074,.244,'202328',.205)
         disc(.079,.085,.202,'3D424A',.194)
+        if cover!='bx':
+            vents={'malaga':10,'206':6,'accent':5}[cover]
+            silver='CCD0CF' if cover!='accent' else 'BFC1C1'
+            disc(.085,.091,.193,'777E86',.184)
+            disc(.091,.094,.182,silver,.177)
+            disc(.094,.097,.169,'34373A' if cover=='malaga' else silver)
+            for j in range(vents):
+                angle=tau*(j+.5)/vents
+                for depth,scale,shade in [(.098,1.13,'88898B'),(.099,.97,'202328')]:
+                    pts=[]
+                    for i in range(12):
+                        t=tau*i/12
+                        if cover=='206':
+                            r=.141+scale*.023*cos(t)
+                            a=angle+scale*.266*sin(t)
+                        elif cover=='accent':
+                            r=.13+scale*.037*cos(t)
+                            a=angle+scale*(.428+.08*cos(t))*math.copysign(abs(sin(t))**.55,sin(t))
+                        else:
+                            r=.129+scale*.037*cos(t)
+                            a=angle+scale*.196*sin(t)
+                        pts.append((x+side*depth,y+r*cos(a),z+r*sin(a)))
+                    geo(pts,[tuple(range(len(pts)))[::side]],shade)
+                if cover=='malaga':
+                    a=angle+pi/vents
+                    beam((x+side*.1,y+.067*cos(a),z+.067*sin(a)),
+                         (x+side*.1,y+.172*cos(a),z+.172*sin(a)),.023,.006,silver)
+            disc(.097,.102,.099,silver,.077)
+            disc(.102,.105,.065,'272A2D' if cover=='malaga' and front else silver)
+            for j in range(4):
+                a=tau*(j+.5)/4
+                p=V((x+.106*side,y+.049*cos(a),z+.049*sin(a)))
+                pipe(p,p+X*side*.003,.012,'282931',sides=8)
+                pipe(p+X*side*.003,p+X*side*.005,.007,'878786',sides=6)
+            disc(.105,.108,.028,'555B60' if cover!='accent' else '97999A')
+            if cover=='accent':
+                oval((x+side*.108,y,z),(.003,.025,.014),'3C4047',n=12,levels=4)
+                for d in [-.009,.005]:
+                    beam((x+side*.111,y+d,z-.009),(x+side*.111,y+d+.005,z+.009),.003,.003,silver)
+                beam((x+side*.112,y-.006,z),(x+side*.112,y+.009,z),.003,.003,silver)
+            return
         disc(.085,.093,.193,'B6BDC2',.186)
         disc(.093,.097,.186,'D2D5D6',.175)
         disc(.097,.103,.111,'BFC6CD',.098)
@@ -1030,7 +1077,37 @@ def bx_wheel(root,side,front,axle):
                 beam((x+.109*side,y+.017*t,z+h),(x+.109*side,y,z+.009+h),.005,.005,'656D74')
 
 
-def bx_plate(end,y,z):
+@lru_cache(None)
+def lettering(text):
+    # Bake Blender's built-in lettering into the same paint batch as the bumper.
+    font=bpy.data.curves.new('Car lettering','FONT')
+    font.resolution_u=4
+    font.space_character=1.06
+    font.offset=.009
+    font.body=text
+    label=bpy.data.objects.new('Car lettering',font)
+    mesh=label.to_mesh()
+    xy=np.array([v.co[:2] for v in mesh.vertices])
+    xy=(xy-xy.min(axis=0))/np.ptp(xy,axis=0)-.5
+    faces=[tuple(f.vertices) for f in mesh.polygons]
+    label.to_mesh_clear()
+    bpy.data.objects.remove(label)
+    bpy.data.curves.remove(font)
+    return xy,faces
+
+
+def car_text(text,center,w,h,ink,end=-1):
+    x,y,z=center
+    xy,faces=lettering(text)
+    geo([(x-end*u*w,y,z+v*h) for u,v in xy],faces,ink)
+
+
+def hatch_badge(surface,text,u,z,w,h,ink):
+    xy,faces=lettering(text)
+    geo([surface(u+w*dx,z+h*dz,.012) for dx,dz in xy],faces,ink)
+
+
+def israeli_plate(end,y,z,number):
     # Keep the number readable and the blue strip on the viewer's left at both ends.
     def at(x,h,depth):
         return (-end*x,y+end*depth,z+h)
@@ -1045,21 +1122,8 @@ def bx_plate(end,y,z):
         triangle=[at(-.239+dx,.025+s*dz,.0166) for dx,dz in [(0,.006),(-.0052,-.003),(.0052,-.003)]]
         for a,b in zip(triangle,triangle[1:]+triangle[:1]):beam(a,b,.0012,.0012,blue)
 
-    # Bake Blender's built-in lettering into the same paint batch as the bumper.
-    font=bpy.data.curves.new('BX plate','FONT')
-    font.resolution_u=4
-    font.space_character=1.06
-    font.offset=.009
-    label=bpy.data.objects.new('BX plate',font)
-    for text,x,h,w,height,ink in [('29-099-85',.024,0,.444,.079,'101214'),('IL',-.239,-.017,.027,.026,'FFFFFF')]:
-        font.body=text
-        mesh=label.to_mesh()
-        xy=np.array([v.co[:2] for v in mesh.vertices])
-        xy=(xy-xy.min(axis=0))/np.ptp(xy,axis=0)-.5
-        geo([at(x+u*w,h+v*height,.016) for u,v in xy],[tuple(f.vertices) for f in mesh.polygons],ink)
-        label.to_mesh_clear()
-    bpy.data.objects.remove(label)
-    bpy.data.curves.remove(font)
+    car_text(number,at(.024,0,.016),.444,.079,'101214',end)
+    car_text('IL',at(-.239,-.017,.016),.027,.026,'FFFFFF',end)
 
 
 def bx_cabin(root,paint):
@@ -1155,11 +1219,8 @@ def bx_cabin(root,paint):
 
 
 def bx1985(x,y,angle):
-    model='1985 Citroën BX'
-    root=car_root(x,y,angle,model)
     front,rear=(.71,1.343),(.682,-1.312)
-    nav['cars'][-1].append(dict(name=model,width=1.68,length=4.23,height=1.36,front=front,rear=rear))
-    root['model']=model
+    root=car_root(x,y,angle,'1985 Citroën BX',width=1.68,length=4.23,height=1.36,front=front,rear=rear)
     paint='EAE1CE'
     trim='252931'
     # The rear cutout only exposes the bottom of the wheel; the front has a flat, flared brow.
@@ -1232,7 +1293,7 @@ def bx1985(x,y,angle):
             for h in [.422,.497,.561]:
                 box((0,end*2.116,h),(1.52,.005,.008),vary(paint,.79))
             box((0,end*2.078,.58),(1.512,.029,.022),trim)
-            bx_plate(end,end*2.123,.481)
+            israeli_plate(end,end*2.123,.481,'29-099-85')
         geo([(-.63,2.123,.403),(.63,2.123,.403),(.556,2.096,.314),(-.556,2.096,.314)],
             [(0,1,2,3)],'242B31')
         for h in [.675,.697]:
@@ -1251,8 +1312,451 @@ def bx1985(x,y,angle):
             box((s*.576,-2.098,.696),(.343,.013,.054),'E01D2A')
     bx_cabin(root,paint)
     for side in [-1,1]:
-        bx_wheel(root,side,True,front)
-        bx_wheel(root,side,False,rear)
+        road_wheel(root,side,True,front,.297,'bx')
+        road_wheel(root,side,False,rear,.297,'bx')
+
+
+def molding(points,width,shade,mat='paint'):
+    for a,b in zip(points,points[1:]):
+        beam(a,b,width,width,shade,mat)
+
+
+def compact_body(paint,profile,axles,radius,angular=False):
+    # Longitudinal stations give the half-width and deck height. Cut the wheel
+    # openings at the same axle locations that support the car in the game.
+    along,widths,heights=zip(*profile)
+    stations=set(along)
+    arch=radius+.039
+    for _,y in axles:
+        stations.update(y+arch*cos(pi*i/16) for i in range(17))
+        stations.update((y-arch-.015,y+arch+.015))
+    sections=[]
+    stations=sorted(stations)
+    for y in stations:
+        w=np.interp(y,along,widths)
+        h=np.interp(y,along,heights)
+        gap=min(abs(y-axle) for _,axle in axles)
+        low=radius+sqrt(max(0,arch**2-gap**2)) if gap<=arch+1e-6 else .205
+        if angular:
+            crease=.678-.022*y
+            side=[(w-.038,low),(w-.012,low+.017),(w,crease-.006),(w,crease),
+                  (w-.016,h-.038),(w-.028,h-.013),(w-.09,h)]
+        else:
+            side=[(w-.047,low),(w-.018,low+.012),(w-.007,low+.042),
+                  (w,(low+h)/2),(w-.004,h-.099),(w-.017,h-.047),
+                  (w-.038,h-.019),(w-.088,h-.005),(w-.24,h)]
+        arc=[(a,y,b) for a,b in side]
+        sections.append(arc+[(0,y,h)]+[(-a,b,c) for a,b,c in reversed(arc)])
+    colors=paint
+    if angular:
+        band=['515357']*3+[paint]*(len(sections[0])-7)+['515357']*4
+        colors=band*(len(sections)-1)
+    coachwork(sections,colors,soft=not angular)
+    box((0,0,.265),(1.182,axles[0][1]-axles[1][1]+.59,.129),'222428')
+    for s in [-1,1]:
+        for x,y in axles:
+            rim=[]
+            for i in range(17):
+                a=pi*i/16
+                t=y+arch*cos(a)
+                w=np.interp(t,along,widths)
+                for dr,dw in [(-.002,-.046),(0,.004),(.014,.009),(.038,-.007)]:
+                    rim.append((s*(w+dw),y+(arch+dr)*cos(a),radius+(arch+dr)*sin(a)))
+            faces=[(k,k+4,k+5,k+1)[::-s] for k in range(64) if k%4!=3]
+            geo(rim,faces,paint,'coachwork',soft=not angular)
+            liner=[(s*(x-.09),b,c) for _,b,c in rim[::4]]
+            geo(liner,[tuple(range(len(liner)))[::s]],'17191D')
+
+    def door_seam(side,path,color):
+        # Follow the changing shoulder profile instead of drawing a chord through the door.
+        points=[]
+        for (y0,z0),(y1,z1) in zip(path,path[1:]):
+            dy,dz=y1-y0,z1-z0
+            length=math.hypot(dy,dz)
+            steps=ceil(length/.032)
+            for i in range(1 if points else 0,steps+1):
+                y,z=y0+dy*i/steps,z0+dz*i/steps
+                idx=np.searchsorted(stations,y)
+                radii=[]
+                for section in sections[idx-1:idx+1]:
+                    xs,_,zs=zip(*section[:len(section)//2])
+                    radii.append(np.interp(z,zs,xs))
+                x=np.interp(y,stations[idx-1:idx+1],radii)
+                for t in [-.0025/length,.0025/length]:
+                    points.append((side*(x+.003),y+dz*t,z-dy*t))
+        geo(points,[(k,k+1,k+3,k+2)[::side] for k in range(0,len(points)-2,2)],color)
+    return sections[-1],sections[0],door_seam
+
+
+def car_end(end,edge,depths,paint,angular=False):
+    # Project trim and lenses onto the same curved cap as the bumper and bonnet.
+    widths,_,heights=zip(*edge[:len(edge)//2])
+    seam=abs(edge[0][1])
+    levels,reach=zip(*depths,(heights[-1],seam))
+    def point(u,h,lift=0):
+        w=np.interp(h,heights,widths)
+        d=np.interp(h,levels,reach)
+        curve=sqrt(max(0,1-u**(12 if angular else 4)))
+        return (u*(w+lift),end*(seam+(d-seam)*curve+lift),h)
+    rows=sorted(set(heights+levels))
+    pts=[point(-cos(pi*i/32),h) for h in rows for i in range(33)]
+    faces=[(k,k+33,k+34,k+1)[::end] for k in range(len(pts)-33) if k%33!=32]
+    colors=paint
+    if angular:
+        colors=['515357' if rows[k//32]<.678-.022*end*seam else paint for k in range(len(faces))]
+    geo(pts,faces,colors,'coachwork',soft=not angular)
+    geo(pts[:33],[tuple(range(33))[::end]],'242629')
+
+    def strip(columns,color,lift=.006,side=1,mat='paint'):
+        pts=[point(side*u,low+(high-low)*t,lift) for u,low,high in columns for t in (0,.5,1)]
+        faces=[(k,k+1,k+4,k+3)[::end*side] for k in range(len(pts)-3) if k%3!=2]
+        geo(pts,faces,color,mat,soft=True)
+    return point,strip
+
+
+def compact_cabin(root,paint,roofline,windows,style):
+    trim='191D23'
+    square=style=='malaga'
+    waist=.787 if style=='accent' else .796
+    def side(s,y,z):
+        return (s*(waist-(z-.88)*.385),y,z)
+    def screen(end,u,t):
+        y0,z0=roofline[-1 if end>0 else 0]
+        y1,z1=roofline[-2 if end>0 else 1]
+        y=y0+(y1-y0)*t
+        z=z0+(z1-z0)*t
+        bow=(1-u*u)*(1-t)
+        return V(side(u,y+end*bow*(.046 if square else .078),z))+Z*.028*(1-u*u)
+    across=[i/10*.936 for i in range(-10,11)]
+    with moving_part(circuit,root,'glass'):
+        for s in [-1,1]:
+            for pane in windows:
+                geo([side(s,y,z) for y,z in pane],[tuple(range(len(pane)))[::s]],'344753','tinted glass')
+            pts=[screen(s,u,j/5) for j in range(6) for u in across]
+            faces=[(k,k+21,k+22,k+1)[::s] for k in range(105) if k%21!=20]
+            geo(pts,faces,'527493' if s>0 else '354955','tinted glass',soft=True)
+    with moving_part(circuit,root,'body'):
+        # Cut the side windows out of one continuous painted surround.
+        paths=[roofline,*windows]
+        faces=geometry.tessellate_polygon(paths)
+        roof=[]
+        for y,z in roofline[1:-1]:
+            w=side(1,y,z)[0]
+            roof.append([(-w,y,z-.022),(w,y,z-.022),(w,y,z),(w*.91,y,z+.011),
+                         (w*.62,y,z+.022),(0,y,z+.028),(-w*.62,y,z+.022),(-w*.91,y,z+.011),(-w,y,z)])
+        coachwork(roof,paint,soft=not square)
+        for s in [-1,1]:
+            geo([side(s,y,z) for path in paths for y,z in path],[tri[::-s] for tri in faces],paint,'coachwork')
+            for pane in windows:
+                molding([side(s,*p) for p in pane+pane[:1]],.023,trim)
+            molding([side(s,y,z) for y,z in roofline],.024,paint,'coachwork')
+            molding([side(s*.91,y,z+.012) for y,z in roofline[1:-1]],.012,trim)
+            for end in [-1,1]:
+                pts=[screen(end,s*u,t) for t in [0,1] for u in [.936,1]]
+                geo(pts,[(0,2,3,1)[::s*end]],paint,'coachwork')
+                beam(pts[0],pts[2],.018,.021,trim)
+            molding([screen(s,u,1) for u in across],.019,trim)
+            seal=.044 if style=='accent' and s<0 else .018
+            molding([screen(s,u,seal+.067*u*u)+Y*s*.006 for u in across],.019,trim)
+        for s in [-1,1]:
+            base=screen(1,s*.47,.038)
+            blade=[screen(1,s*.46+i*.075,.095+i*.003)+Y*.012 for i in range(-4,5)]
+            molding(blade,.016,trim)
+            beam(base,blade[5],.02,.018,trim)
+            # Mirror boots, caps and recessed glass.
+            y=roofline[-1][0]-.163
+            beam(side(s,y,.918),(.891*s,y-.046,.976),.056,.046,trim)
+            oval((s*.907,y-.044,.981),(.115,.077,.068),trim,n=16)
+            if style=='206':oval((s*.907,y-.028,1.005),(.113,.076,.051),paint,'coachwork',n=16)
+            oval((s*.907,y-.116,.983),(.097,.013,.049),'758A99',n=12)
+            for t in [.072,-.782]:
+                box((s*.344,t-.144,.782),(.47,.128,.475),'3C4045',axes=(X,Y*.985+Z*.171,Z*.985-Y*.171))
+                for dx in [-.063,.063]:
+                    pipe((s*.344+dx,t-.2,.99),(s*.344+dx,t-.2,1.114),.008,'8C9090',sides=6)
+                oval((s*.344,t-.206,1.108),(.147,.077,.105),'44464A',n=12)
+        box((0,.663,.898),(1.377,.383,.072),'282C33')
+        box((0,-.785,.942),(1.374,.957,.04),'393C41')
+        y,z=roofline[-2]
+        beam((0,y-.021,z+.018),(0,y+.023,z-.084),.018,.018,trim)
+        oval((0,y+.023,z-.084),(.104,.026,.034),trim,n=12)
+        steering=[(.348+.148*cos(tau*i/18),.49+.059*sin(tau*i/18),.931+.131*sin(tau*i/18)) for i in range(19)]
+        molding(steering,.024,trim)
+        if not square:
+            diagonal=style=='accent'
+            blade=[screen(-1,-.44+i*.07,.414-i*.037) if diagonal else screen(-1,-.48+i*.072,.128)
+                   for i in range(-5,6)]
+            blade=[p-Y*.013 for p in blade]
+            molding(blade,.017,trim)
+            beam(screen(-1,0,.063)-Y*.018,blade[5],.028,.022,trim)
+            oval(screen(-1,0,.063)-Y*.02,(.031,.022,.028),trim,n=10)
+        if style=='accent':
+            # Small blue-and-gold shield at the top of the rear window in the photograph.
+            crest=[(-.057,.045),(0,.038),(.057,.045),(.048,.006),(.028,-.033),(0,-.052),(-.028,-.033),(-.048,.006)]
+            for scale,depth,color in [(1,.004,'F1EAD9'),(.88,.006,'164D88')]:
+                geo([screen(-1,u*scale,.908+v*scale)-Y*depth for u,v in crest],
+                    [tuple(range(len(crest)))[::-1]],color)
+            beam(screen(-1,-.043,.915)-Y*.008,screen(-1,.043,.915)-Y*.008,.009,.009,'F4C35B')
+            oval((.093,-1.377,.973),(.143,.094,.059),'373B42',n=16)
+            oval((.093,-1.453,.982),(.106,.018,.029),'9C262B',n=12)
+
+
+def malaga1988(x,y,angle):
+    front,rear=(.7,1.325),(.705,-1.123)
+    root=car_root(x,y,angle,'1988 SEAT Málaga',width=1.65,length=4.273,height=1.4,front=front,rear=rear)
+    paint,trim,tyre='D5D6D5','202226',.29
+    roof=[(-1.477,.91),(-.846,1.345),(-.722,1.363),(-.251,1.372),(.302,1.365),(.427,1.345),(.994,.849)]
+    panes=[[(-1.136,.937),(-.127,.909),(-.047,1.32),(-.771,1.316),(-1.176,.989)],
+           [(-.018,.905),(.825,.882),(.852,.919),(.359,1.315),(.065,1.32)]]
+    compact_cabin(root,paint,roof,panes,'malaga')
+    with moving_part(circuit,root,'body'):
+        nose,boot,_=compact_body(paint,[(-1.683,.803,.953),(-1.48,.821,.945),(-.84,.825,.929),
+             (.11,.825,.908),(.982,.825,.878),(1.332,.824,.837),(1.743,.806,.789)],(front,rear),tyre,True)
+        head,grille=car_end(1,nose,[(.205,2.023),(.239,2.081),(.36,2.109),(.38,2.1365),(.483,2.1365),
+                  (.503,2.094),(.53,2.066),(.706,2.046),(.737,2.017)],paint,True)
+        _,back=car_end(-1,boot,[(.205,2.018),(.272,2.082),(.384,2.111),(.404,2.1365),(.493,2.1365),
+                  (.514,2.081),(.56,2.065),(.847,2.065),(.904,2.04),(.928,1.983)],paint,True)
+        for s in [-1,1]:
+            # Fixed triangular vent, black centre pillar and the two-tone side rubbing strips.
+            beam((s*.781,-.864,.928),(s*.628,-.765,1.318),.024,.021,trim)
+            pillar=[panes[0][1],panes[1][0],panes[1][-1],panes[0][2]]
+            geo([(s*(.798-(h-.88)*.385),t,h) for t,h in pillar],[(0,1,2,3)[::s]],trim)
+            for a,b,w in [(-1.671,-1.455,.814),(-.79,.991,.823),(1.657,1.74,.814)]:
+                beam((s*w,a,.421-.009*a),(s*w,b,.421-.009*b),.027,.093,trim)
+            box((s*.812,.096,.264),(.026,1.772,.096),trim)
+            box((s*.829,.096,.283),(.009,1.766,.018),'BCBFBC')
+            for t,bottom in [(-1.12,.63),(-.077,.232),(.951,.232)]:
+                h=.895-.027*t
+                molding([(s*.813,t,h),(s*.83,t,.678-.022*t),(s*.817,t,bottom)],.008,'393C41')
+            for t in [-.974,.069]:
+                box((s*.822,t,.783-.025*t),(.022,.172,.058),trim)
+                box((s*.836,t,.794-.025*t),(.012,.122,.017),'454549')
+            pipe((s*.826,.023,.783),(s*.842,.023,.783),.009,'A8AAA7',sides=8)
+            molding([(s*.62,1.026,.875),(s*.606,1.332,.837),(s*.586,1.742,.789),head(s*.74,.736)],.006,'9EA19F')
+            grille([(u,.534,.71) for u in [.482,.57,.74,.82,.89,.941]],trim,.008,s)
+            grille([(u,.548,.696) for u in [.497,.591,.731,.818,.891,.925]],'AEB6B7',.013,s)
+            for h,col in [(.56,'CAD0CB'),(.584,'F4F1DA'),(.643,'E4E2D4'),(.672,'F8F5E2')]:
+                grille([(u,h,h+.018) for u in [.506,.68,.813,.897,.918]],col,.016,s)
+            for k in range(12):
+                q=s*(.515+k*.035)
+                beam(head(q,.55,.018),head(q,.696,.018),.003,.003,'A9AFAB')
+            grille([(.56,.39,.466),(.68,.39,.466),(.807,.39,.466)],'DA8126',.023,s)
+            back([(u,.586,.809) for u in [.497,.714,.829,.929,.971]],trim,.008,s)
+            back([(u,.742,.797) for u in [.513,.714,.829,.929,.957]],'DF8022',.015,s)
+            back([(.514,.606,.726),(.635,.606,.726)],'D0CDCA',.014,s)
+        for trim_panel in [grille,back]:
+            trim_panel([(-cos(pi*i/32),.392,.482) for i in range(33)],trim,.012)
+        grille([(-.486,.53,.712),(.486,.53,.712)],'171A20',.006)
+        for j in range(5):
+            h=.548+j*.032
+            grille([(-.482,h,h+.011),(.482,h,h+.011)],'373B41',.011)
+        box((0,2.071,.619),(.095,.018,.114),'1F2429')
+        car_text('S',(0,2.082,.62),.058,.078,'D9D9D2',1)
+        back([(-.51,.58,.811),(.51,.58,.811)],'303236')
+        car_text('SEAT',(-.451,-2.078,.846),.193,.032,'383A3D')
+        car_text('MALAGA',(.461,-2.078,.846),.214,.032,'383A3D')
+        israeli_plate(1,2.153,.422,'83-944-88')
+        israeli_plate(-1,-2.076,.684,'83-944-88')
+    with moving_part(circuit,root,'tail'):
+        for s in [-1,1]:
+            back([(u,.603,.726) for u in [.656,.795,.887,.926,.959]],'F12725',.016,s)
+    for s in [-1,1]:
+        road_wheel(root,s,True,front,tyre,'malaga')
+        road_wheel(root,s,False,rear,tyre,'malaga')
+
+
+def oval_lens(u,z,rx,rz):
+    return [(u+rx*sin(i*.258),z-rz*cos(i*.258),z+rz*cos(i*.258)) for i in range(-6,7)]
+
+
+def headlight(point,strip,outline,side,split):
+    strip(outline,'191F27',.008,side)
+    inner=[(u,lo+.007,hi-.007) for u,lo,hi in outline[1:-1]]
+    strip(inner,'BBC5CF',.013,side,'coachwork')
+    for a,b,color in [(.053,.136,'E0EBF3'),(.32,.56,'D2DBE5'),(.796,.907,'EBEFF2')]:
+        strip([(u,lo+(hi-lo)*a,lo+(hi-lo)*b) for u,lo,hi in inner],color,.016,side,'coachwork')
+    u,lo,hi=inner[split//2]
+    strip(oval_lens(u,(lo+hi)/2,.064,(hi-lo)*.38),'A9B9CA',.019,side)
+    strip(oval_lens(u,(lo+hi)/2,.051,(hi-lo)*.305),'E4ECF2',.022,side)
+    u,lo,hi=inner[split]
+    molding([point(side*u,lo+(hi-lo)*j/4,.021) for j in range(5)],.005,'5C6773')
+    for a,b in zip(inner[split:],inner[split+1:]):
+        for j in range(3):
+            u,lo,hi=(a[k]+(b[k]-a[k])*j/3 for k in range(3))
+            strip([(q,lo,hi) for q in [u,u+.003]],'E0E8EC',.023,side)
+
+
+def peugeot206(x,y,angle):
+    front,rear=(.713,1.112),(.708,-1.33)
+    root=car_root(x,y,angle,'Peugeot 206',width=1.652,length=3.835,height=1.426,front=front,rear=rear)
+    paint,trim,tyre='12396D','1B2027',.295
+    roof=[(-1.738,.936),(-1.29,1.325),(-1.19,1.362),(-.936,1.388),(-.564,1.398),
+          (-.28,1.386),(-.071,1.357),(.117,1.308),(1.071,.838)]
+    panes=[[(-1.285,1.252),(-1.194,1.125),(-1.096,1.028),(-.998,.983),(-.831,.949),(-.506,.915),
+            (-.612,1.346),(-1.071,1.327),(-1.247,1.302),(-1.284,1.279)],
+           [(-.422,.91),(.836,.866),(.717,.962),(.454,1.091),(.139,1.231),(-.102,1.308),
+            (-.309,1.337),(-.526,1.344)]]
+    compact_cabin(root,paint,roof,panes,'206')
+    with moving_part(circuit,root,'body'):
+        nose,hatch,door=compact_body(paint,[(-1.706,.794,.953),(-1.469,.82,.971),(-1.29,.826,.974),
+                (-.93,.82,.946),(-.494,.814,.92),(.2,.813,.897),(.798,.819,.878),
+                (1.102,.826,.864),(1.287,.824,.835),(1.477,.796,.79)],(front,rear),tyre)
+        head,grille=car_end(1,nose,[(.205,1.847),(.229,1.893),(.27,1.909),(.32,1.886),(.404,1.88),
+                 (.446,1.908),(.509,1.9175),(.554,1.891),(.617,1.864),(.673,1.806),
+                 (.732,1.695),(.769,1.562)],paint)
+        tail,back=car_end(-1,hatch,[(.205,1.838),(.241,1.894),(.345,1.906),(.426,1.907),
+                  (.524,1.9175),(.574,1.896),(.608,1.861),(.775,1.85),(.854,1.837),(.919,1.799)],paint)
+        # The two-door 206 has one long cut line per flank and a fixed, upswept quarter light.
+        lights=[(.332,.558,.563),(.38,.549,.59),(.466,.546,.63),(.566,.55,.667),
+                (.686,.566,.698),(.77,.589,.72),(.836,.621,.737),(.891,.66,.747),
+                (.933,.711,.748),(.95,.736,.742)]
+        for s in [-1,1]:
+            pillar=[panes[0][5],panes[1][0],panes[1][-1],panes[0][6]]
+            geo([(s*(.8-(h-.88)*.385),t,h) for t,h in pillar],[(0,1,2,3)[::s]],trim)
+            door(s,[(-.466,.902),(-.431,.79),(-.406,.47),(-.379,.34),(-.328,.304),(-.196,.294),
+                    (.513,.294),(.614,.312),(.677,.37),(.714,.482),(.731,.753),(.744,.867)],'0B1B30')
+            oval((s*.817,-.288,.754),(.016,.076,.042),trim,n=16)
+            oval((s*.83,-.286,.769),(.018,.073,.021),paint,'coachwork',n=16)
+            pipe((s*.814,-.319,.689),(s*.828,-.319,.689),.011,'AAAFB1',sides=8)
+            beam((s*.821,-.83,.528),(s*.823,.693,.484),.02,.058,trim)
+            oval((s*.82,-.834,.528),(.014,.031,.029),trim,n=10)
+            oval((s*.822,.692,.484),(.014,.032,.028),trim,n=10)
+            beam((s*.804,-.975,.226),(s*.799,.757,.226),.038,.042,paint,'coachwork')
+            oval((s*.824,.829,.659),(.011,.033,.018),'DFE6EE',n=10)
+            headlight(head,grille,lights,s,5)
+            molding([head(s*.35,.577,.012),head(s*.596,.736,.007),(s*.494,1.475,.793),
+                     (s*.612,1.144,.858)],.007,'2C5583')
+            molding([tail(s*.543,.566,.009),tail(s*.561,.763,.01),tail(s*.61,.846,.009),tail(s*.753,.894,.01),
+                     (s*.641,-1.756,.958)],.007,'0C233D')
+        for dx in [-.499,-.421]:
+            beam((dx,1.198,.853),(dx,1.343,.826),.047,.011,trim)
+        pipe((0,.07,1.351),(0,-.236,1.608),.008,trim,sides=8,end=.003)
+        oval((0,.071,1.345),(.03,.04,.021),trim,n=12)
+        for d,r,c in [(.818,.066,'0A1A2A'),(.82,.061,paint)]:
+            pipe((d,-1.284,.811),(d+.003,-1.284,.811),r,c,sides=28)
+        grille([(u,.325+.064*u*u,.446) for u in [-.741,-.667,-.46,-.23,0,.23,.46,.667,.741]],'12171D',.016)
+        for h,w in [(.359,.56),(.395,.661),(.427,.71)]:
+            grille([(w*j/6,h,h+.009) for j in range(-6,7)],'444C53',.021)
+        for panel,h in [(grille,.491),(back,.511)]:
+            panel([(-cos(pi*i/32),h-.056,h+.056) for i in range(33)],trim,.012)
+        grille([(u,.596+.025*abs(u),.644+.008*abs(u)) for u in [-.406,-.19,0,.19,.406]],'11191F',.012)
+        def badge(u,h,depth):
+            return (u,1.897-.62*h+depth,.59+h)
+        shield=[(-.078,.058),(-.05,-.039),(-.04,-.052),(0,-.059),(.04,-.052),(.05,-.039),(.078,.058)]
+        for k,d,c in [(1,0,'D7DFDE'),(.885,.003,'192330')]:
+            geo([badge(u*k,h*k,d) for u,h in shield],[tuple(reversed(range(7)))],c)
+        for line in [[(-.024,-.034),(-.005,-.01),(.005,.018),(.023,.03),(.025,.02)],
+                     [(-.007,-.003),(.021,-.016),(.025,-.033)],[(.003,.008),(.03,.005),(.036,.012)],
+                     [(-.01,-.01),(-.035,.006),(-.031,.03)]]:
+            molding([badge(u,h,.007) for u,h in line],.009,'DFE3E5')
+        israeli_plate(1,1.915,.296,'00-206-00')
+        back([(-.464,.711,.744),(-.402,.615,.777),(-.331,.593,.783),(.331,.593,.783),
+              (.402,.615,.777),(.464,.711,.744)],'0B2544',.009)
+        oval((0,-1.876,.788),(.315,.03,.032),paint,'coachwork',n=24)
+        oval((0,-1.903,.809),(.039,.012,.029),'BAC4CC',n=12)
+        israeli_plate(-1,-1.875,.686,'00-206-00')
+        hatch_badge(tail,'206',.455,.632,.116,.032,'DBE1E2')
+        hatch_badge(tail,'PEUGEOT',-.451,.617,.109,.018,'CFD5DA')
+        back(oval_lens(0,.374,.114,.047),'B9BFC5',.006)
+        back(oval_lens(0,.374,.1,.039),'C71625',.01)
+        pipe((-.526,-1.765,.23),(-.526,-1.922,.23),.04,trim,sides=20)
+    with moving_part(circuit,root,'tail'):
+        for s in [-1,1]:
+            lens=[(.589,.698,.737),(.606,.687,.795),(.641,.689,.838),(.741,.696,.857),
+                  (.835,.703,.862),(.915,.711,.86),(.974,.719,.854),(1,.73,.848)]
+            back(lens,'E42031',.011,s)
+            # Continue the last column around the corner, clear of the curved rear wing.
+            wrap=[tail(s,h,.011) for h in [.73,.789,.848]]
+            for w,t,lo,hi in [(.806,-1.7,.733,.848),(.814,-1.629,.748,.849),(.822,-1.558,.769,.848),
+                              (.829,-1.499,.794,.843),(.83,-1.467,.819,.832)]:
+                wrap.extend((s*w,t,h) for h in [lo,(lo+hi)*.5,hi])
+            geo(wrap,[(k,k+3,k+4,k+1)[::s] for k in range(len(wrap)-3) if k%3!=2],'E42031',soft=True)
+        beam((-.195,-1.313,1.335),(.195,-1.313,1.335),.021,.026,'F92634')
+    for s in [-1,1]:
+        road_wheel(root,s,True,front,tyre,'206')
+        road_wheel(root,s,False,rear,tyre,'206')
+
+
+def accent1999(x,y,angle):
+    front,rear=(.71,1.247),(.705,-1.153)
+    root=car_root(x,y,angle,'1999 Hyundai Accent',width=1.62,length=4.1,height=1.395,front=front,rear=rear)
+    paint,trim,tyre='B3B9C4','1B1C22',.286
+    roof=[(-1.521,.938),(-.835,1.306),(-.753,1.339),(-.549,1.361),(-.313,1.367),
+          (-.064,1.365),(.125,1.347),(.284,1.302),(.935,.848)]
+    panes=[[(-1.102,.95),(-.142,.908),(-.053,1.308),(-.234,1.319),(-.459,1.316),
+            (-.61,1.284),(-.768,1.217),(-.906,1.136),(-1.032,1.036)],
+           [(-.045,.903),(.81,.866),(.547,1.072),(.339,1.211),(.258,1.258),(.172,1.282),(.031,1.301)]]
+    compact_cabin(root,paint,roof,panes,'accent')
+    with moving_part(circuit,root,'body'):
+        nose,hatch,door=compact_body(paint,[(-1.555,.791,.977),(-1.343,.805,.98),(-1.139,.81,.973),
+               (-.742,.806,.948),(-.057,.805,.919),(.583,.806,.893),(.948,.81,.874),
+               (1.27,.81,.841),(1.436,.808,.818),(1.601,.792,.787)],(front,rear),tyre)
+        head,grille=car_end(1,nose,[(.205,1.968),(.222,2.005),(.249,2.014),(.306,2.001),
+                 (.36,2.022),(.417,2.046),(.47,2.05),(.53,2.036),(.56,2.012),(.582,1.982),
+                 (.667,1.961),(.705,1.917),(.736,1.838),(.767,1.717)],paint)
+        tail,back=car_end(-1,hatch,[(.205,1.961),(.232,2.008),(.35,2.046),(.427,2.05),(.492,2.023),
+                 (.539,1.966),(.558,1.948),(.736,1.946),(.832,1.929),(.896,1.892),
+                 (.935,1.797),(.964,1.669)],paint)
+        lights=[(.352,.594,.617),(.37,.577,.647),(.405,.568,.676),(.455,.567,.692),(.536,.566,.703),
+                (.621,.565,.706),(.693,.568,.703),(.768,.574,.696),(.831,.583,.689),(.898,.598,.68),
+                (.932,.603,.675),(.949,.615,.669),(.963,.63,.654)]
+        lamps=[(.547,.561,.59),(.558,.557,.639),(.581,.557,.687),(.62,.557,.718),
+               (.693,.559,.738),(.824,.572,.758),(.916,.593,.748),(.965,.624,.719),(.985,.654,.699)]
+        for s in [-1,1]:
+            # Painted B-pillar, narrow fixed rear pane and the black door guards in the photo.
+            beam((s*.766,-.833,.937),(s*.649,-.742,1.23),.018,.021,trim)
+            door(s,[(-1.093,.946),(-1.131,.801),(-1.091,.726),(-.945,.638),(-.846,.529),(-.758,.333),
+                    (-.704,.272),(.898,.272),(.875,.504),(.899,.768),(.903,.86)],'505662')
+            door(s,[(-.094,.906),(-.117,.758),(-.112,.589),(-.073,.274)],'505662')
+            beam((s*.808,-.723,.461),(s*.815,.842,.419),.017,.025,'222226')
+            for t,h in [(-.879,.777),(.051,.758)]:
+                oval((s*.802,t,h),(.014,.071,.036),trim,n=16)
+                beam((s*.816,t-.052,h),(s*.816,t+.052,h),.007,.009,'3A393B')
+            oval((s*.81,1.027,.674),(.009,.039,.024),'703510',n=12)
+            oval((s*.816,1.027,.676),(.008,.034,.019),'ED8824',n=12)
+            box((s*.741,.931,.186),(.135,.021,.169),'26282B')
+            box((s*.735,-1.478,.184),(.132,.023,.165),'26282B')
+            molding([(s*.668,.989,.874),(s*.607,1.268,.841),(s*.539,1.436,.818),
+                    (s*.473,1.603,.787),head(s*.573,.767,.006),head(s*.506,.707,.008)],.006,'8993A1')
+            headlight(head,grille,lights,s,5)
+            grille(oval_lens(.843,.635,.03,.016),'E4983F',.02,s)
+            for rx,rz,tint,d in [(.124,.067,'BEC4CE',.005),(.109,.059,'818896',.009),
+                                 (.087,.044,'9EA8B7',.014),(.028,.016,'22242A',.02)]:
+                grille(oval_lens(.761,.305,rx,rz),tint,d,s)
+            back(lamps,'5F1B21',.007,s)
+            back([(.568,.57,.608),(.62,.571,.624),(.693,.576,.631),(.824,.588,.635),
+                  (.916,.609,.64),(.96,.632,.659)],'B9BFBE',.014,s,'coachwork')
+            back(oval_lens(.772,.393,.094,.038),'7A2027',.009,s)
+            molding([tail(s*u,h,.008) for u,h in [(.62,.958),(.6,.935),(.579,.896),(.558,.832),
+                    (.54,.726),(.516,.579),(.484,.558),(.382,.553),(0,.549)]],.005,'666873')
+        grille([(u,.617+.054*u*u,.673-.109*u*u) for u in [-.37,-.277,-.15,0,.15,.277,.37]],'21242B',.008)
+        grille(oval_lens(0,.638,.074,.029),'CBD1D5',.018)
+        grille(oval_lens(0,.638,.063,.022),'414953',.022)
+        for t in [-.033,.018]:
+            beam(head(t,.621,.028),head(t+.015,.655,.028),.007,.008,'DEDCD9')
+        beam(head(-.027,.634,.028),head(.022,.642,.028),.007,.008,'DEDCD9')
+        grille([(-.545,.318,.362),(-.465,.261,.376),(-.326,.256,.381),(0,.248,.377),
+                (.326,.256,.381),(.465,.261,.376),(.545,.318,.362)],'272D36',.011)
+        grille([(k*.084,.303,.314) for k in range(-6,7)],paint,.023)
+        for u in [-.333,-.168,.168,.333]:
+            beam(head(u,.264,.024),head(u*.91,.373,.024),.02,.015,paint)
+        israeli_plate(1,2.054,.459,'94-503-20')
+        # Rounded liftback handle, recessed surround, key barrel and model lettering.
+        back([(-.461,.669,.737),(-.409,.606,.769),(-.341,.588,.771),(.341,.588,.771),
+              (.409,.606,.769),(.461,.669,.737)],'545963',.007)
+        israeli_plate(-1,-1.961,.671,'94-503-20')
+        back([(-.468,.737,.746),(-.431,.733,.776),(-.356,.734,.788),(.356,.734,.788),
+              (.431,.733,.776),(.468,.737,.746)],paint,.044)
+        for r,d,c in [(.016,.009,'CDCBC5'),(.009,.014,'313843')]:
+            pipe((0,-1.929,.817),(0,-1.939-d,.817),r,c,sides=16)
+        hatch_badge(tail,'HYUNDAI',-.409,.805,.213,.026,'414651')
+        hatch_badge(tail,'accent LS',.414,.805,.179,.03,'414651')
+    with moving_part(circuit,root,'tail'):
+        for s in [-1,1]:
+            back([(.565,.566,.636),(.59,.572,.681),(.62,.597,.707),(.693,.621,.732),(.824,.628,.746),
+                  (.916,.632,.737),(.956,.656,.712),(.973,.674,.696)],'DF1724',.019,s,'coachwork')
+    for s in [-1,1]:
+        road_wheel(root,s,True,front,tyre,'accent')
+        road_wheel(root,s,False,rear,tyre,'accent')
 
 
 def streets():
@@ -1448,13 +1952,13 @@ def street_circuit():
     apartment('West grove',(-46,5),pi/2,23,8,4,0,far=True)
     apartment('West corner',(-46,28),pi/2,14,8,3,0,far=True)
     apartment('East corner',(45,-19),-pi/2,20,9,4,0,far=True)
-    for args in [(-12.16,25.88,-pi/2,'235987'),(28.88,25.86,pi/2,'F2EBDA',True),
-                 (-28.51,-25.97,pi/2,'247266',True)]:
-        car(*args)
+    car(-12.16,25.88,-pi/2,'235987')
+    malaga1988(28.88,25.86,pi/2)
+    peugeot206(-28.51,-25.97,pi/2)
     bx1985(2.7,-25.89,-pi/2)
-    for args in [(-41.04,3.29,pi,'ADB9C2'),(-41.04,7.62,0,'E6E8EC',True),
-                 (35.93,15,pi,'514865',True),(35.93,19,0,'E39C24')]:
+    for args in [(-41.04,3.29,pi,'ADB9C2'),(-41.04,7.62,0,'E6E8EC',True),(35.93,15,pi,'514865',True)]:
         car(*args)
+    accent1999(35.93,19,0)
     with part(circuit,'Line 11 / painted bus and stop'):
         city_bus()
     with part(circuit,'Skate banks / three raised shortcuts'):
@@ -2061,6 +2565,12 @@ views={
     'loop':('14  |  Street loop',(-.75,-.86,152),(-.75,0,0),35),
     'drive':('15  |  1985 Citroën BX',(6.3384,-28.274,1.35),(3.599,-26.035,.668),47.63),
     'hatch':('16  |  BX rear three-quarter',(-1.52,-28.79,1.49),(2.62,-25.89,.684),54),
+    'malaga':('17  |  1988 SEAT Málaga',(26.28,28.803,1.268),(28.61,25.86,.662),39.5),
+    'malaga_rear':('18  |  Málaga boot',(32.25,28.2,1.68),(29.25,25.86,.75),43.65),
+    'peugeot':('19  |  Peugeot 206',(-31.453,-28.777,1.59),(-28.789,-25.97,.72),48),
+    'peugeot_rear':('20  |  206 hatch',(-25.1243,-28.4986,1.41),(-28.115,-25.97,.69),47.5),
+    'accent':('21  |  1999 Hyundai Accent',(38.68,21.429,1.368),(35.93,19.301,.67),38.9),
+    'accent_rear':('22  |  Accent liftback',(34.301,15.529,1.73),(35.93,18.53,.637),44.8),
 }
 
 

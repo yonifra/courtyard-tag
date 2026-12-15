@@ -1,5 +1,6 @@
 import {once,EventEmitter} from 'node:events';
 import {randomBytes} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
@@ -89,6 +90,34 @@ test('a continuous street lap reaches every corner and returns without a telepor
   assert.ok(fastest>RUN_SPEED*1.35 && highest>1.2);
   for(let j=0;j<4/STEP;j++)move(level,p,emptyInput(),STEP);
   assert.equal(p.rush,0);
+});
+
+// AC: The new models replace parked cars without displacing the BX or misaligning the driving rig.
+// Behavior: Load both exports → match each named car to its bay and its wheels to the road contacts.
+// @category: integration
+// @dependency: exported geometry, shared simulation
+// @complexity: medium
+// ROI: 9
+test('named street cars use the same parking slots and wheel pivots in the scene and simulation',async()=>{
+  const glb=await readFile(new URL('./.build/park.glb',import.meta.url));
+  const {nodes}=JSON.parse(glb.toString('utf8',20,20+glb.readUInt32LE(12)));
+  const {cars}=createWorld(level);
+  const roots=nodes.filter(n=>n.extras?.carIndex!==undefined);
+  assert.equal(roots.length,cars.length);
+  for(const name of ['1985 Citroën BX','1988 SEAT Málaga','Peugeot 206','1999 Hyundai Accent']) {
+    const [root,...duplicates]=roots.filter(n=>n.extras.model===name);
+    assert.ok(root && !duplicates.length,`Expected one ${name}`);
+    const {model,x,y}=cars[root.extras.carIndex];
+    assert.equal(model.name,name);
+    assert.ok(Math.hypot(root.translation[0]-x,root.translation[2]+y)<.001);
+    const parts=root.children.map(i=>nodes[i]);
+    for(const axle of ['front','rear'])for(const side of [-1,1]) {
+      const wheel=parts.find(n=>n.extras.piece===axle+(side<0?'Left':'Right'));
+      const [across,up,back]=wheel.translation;
+      const [track,along]=model[axle];
+      assert.ok(up>0 && Math.hypot(across-side*track,back+along)<.001,`${name} ${wheel.name}`);
+    }
+  }
 });
 
 // AC: The street cars can be entered, driven and left in place for another player.

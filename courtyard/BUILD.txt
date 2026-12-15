@@ -31,8 +31,9 @@ and build with
   npm run build && node .build/online/vercel/web.mjs
 Publish only .build/online/vercel/public. Never serve the source tree,
 .build itself, or the entire ZIP. Railway uses the matching railway/
-package, not the Vercel output. The scoped rifle and bazooka require
-protocol 7 on both sides. Update the server and client together between games.
+package, not the Vercel output. Use protocol 7 on both sides. Update the
+server and client together between games when car dimensions change:
+both builds embed ground.json for wheel contacts and collision bounds.
 
 Asset rebuild (from this directory, Blender 5.3, Python with Pillow, NumPy,
 SciPy, Shapely and scikit-image). Regenerate only when the art changes.
@@ -65,10 +66,12 @@ Their crossings, barriers, ramps and speed pads are authored in park.py
 and exported with the collision data used by both the browser and server.
 Camera 10 is the overhead view. Toggle collections 07, 08 and 09 off for a
 clear view of the plan. Camera 11 follows Earl's editable timeline.
-Views 12-16 show the market, skate lane, full circuit and both ends of
-the beige 1985 Citroën BX. Add market skate loop drive hatch to the
-park.py options to render them. The BX has its own wheel and axle
-geometry, clear cabin and proportions based on the supplied photo.
+Views 12-16 show the market, skate lane, full circuit and beige 1985
+Citroën BX. Views 17-22 show the front and rear of the 1988 SEAT Málaga,
+two-door Peugeot 206 and 1999 Hyundai Accent. Add any of these keys to
+the park.py options to render the corresponding view:
+  market skate loop drive hatch
+  malaga malaga_rear peugeot peugeot_rear accent accent_rear
 Cars use carIndex roots with local parts and wheel pivots in park.glb.
 Their matching spawns in ground.json use game yaw, not Blender rotation.
 An optional fourth field holds body dimensions and axle coordinates.
