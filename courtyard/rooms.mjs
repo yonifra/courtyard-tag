@@ -156,7 +156,7 @@ export function gameServer({level,html,publicOrigin:site,hostCode}) {
             return reject(socket,'FULL','All four places are taken. Try this link again when a friend leaves.');
         } else return reject(socket,'HELLO','Create a room or open a private invitation.');
         clearTimeout(timeout);
-        player??=addPlayer(room.world,randomBytes(6).toString('hex'),label(msg.name)||'Earl');
+        player??=addPlayer(room.world,randomBytes(6).toString('hex'),label(msg.name));
         const {id}=player;
         const previous=room.clients.get(id);
         const resumeKey=roomsOnly ? previous?.resumeKey??randomBytes(24).toString('base64url') : undefined;

@@ -1100,6 +1100,34 @@ async function roomPeer(host,origin,hello) {
   return peer;
 }
 
+// AC: Every room seat has its own character, even when a player leaves.
+// Behavior: Join without names → replace the second player → keep everyone else's identity.
+// @category: integration
+// @dependency: rooms, WebSocket, shared simulation
+// @complexity: medium
+// ROI: 9
+test('Co-op and Versus use the seat character for blank names and reuse only the vacant seat',async t=>{
+  const server=gameServer({level,html:Buffer.from('local')});
+  t.after(()=>server.stop());
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const host='127.0.0.1:'+server.address().port;
+  for(const mode of ['coop','versus']) {
+    const owner=await roomPeer(host,'http://'+host,{type:'create',mode});
+    const join=name=>roomPeer(host,'http://'+host,{type:'join',room:owner.hello.room,mode,name});
+    const second=await join('  ');
+    await join();
+    await join();
+    const full=await wait(owner,m=>m.players?.length===4);
+    assert.deepEqual(full.players.map(p=>p.name),['Earl','Victor','Noa','Rafi']);
+    second.ws.close(1000);
+    await wait(owner,m=>m.players?.length===3 && m.players[2].slot===3);
+    const replacement=await join('Sam');
+    const after=await wait(replacement,m=>m.players?.length===4);
+    assert.deepEqual(after.players.map(p=>[p.slot,p.name]),[[0,'Earl'],[2,'Noa'],[3,'Rafi'],[1,'Sam']]);
+  }
+});
+
 // AC: Only the configured game website can open Railway rooms.
 // Behavior: Start without HTML → check readiness and browser origins → receive the website for invitations.
 // @category: integration

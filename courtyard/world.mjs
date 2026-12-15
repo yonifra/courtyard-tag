@@ -1,6 +1,7 @@
 // Coordinates are shared with Blender: x/y on the ground, z above it. Angles in radians.
 export const PROTOCOL = 7;
-export const CAPACITY = 4;
+export const CHARACTERS = ['Earl','Victor','Noa','Rafi'];
+export const CAPACITY = CHARACTERS.length;
 export const REJOIN_GRACE_MS = 20000;
 export const STEP = 1 / 60;
 export const COLORS = ['#60ebdc', '#ffb056', '#fc7793', '#90baff'];
@@ -974,7 +975,7 @@ export function createWorld(level,mode='coop') {
 export function addPlayer(world,id,name) {
   const slot=world.level.starts.findIndex((_,i)=>!world.players.some(p=>p.slot===i));
   if (slot<0)throw new Error('The room is full.');
-  const p=player(world,id,name,slot);
+  const p=player(world,id,name||CHARACTERS[slot],slot);
   if(p.zone==='park' && world.cars.some(c=>c.hp && overlapsCircle(c,p.x,p.y,radius)))
     Object.assign(p,freeSpawn(world,p));
   world.players.push(p);
