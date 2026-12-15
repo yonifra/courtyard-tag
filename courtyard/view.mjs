@@ -2,7 +2,7 @@ import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone} from 'three/addons/utils/SkeletonUtils.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {areaFor,available,BLASTERS,BOOM_RADIUS,CAR_HP,COLORS,clamp,ease,elevation,ITEM_COLORS,
+import {areaFor,available,BLASTERS,BOOM_RADIUS,CAR_HP,CHARACTERS,COLORS,clamp,ease,elevation,ITEM_COLORS,
   missilePoint,RUN_SPEED,RUSH_TIME,TRAP_RADIUS,viewpoint,WALK_SPEED} from './world.mjs';
 import {accent,bindMotion,pigeonPose} from './motion.mjs';
 import {specialists} from './specialists.mjs';
@@ -524,7 +524,7 @@ function actor(scene,template,p,own) {
   };
 }
 
-export async function makeView(canvas,map,progress) {
+export async function makeView(canvas,map,progress,hosted) {
   const mobile=matchMedia('(pointer:coarse)').matches;
   const renderer=new T.WebGLRenderer({canvas,antialias:!mobile,alpha:false,powerPreference:'high-performance'});
   renderer.shadowMap.enabled=true;
@@ -548,7 +548,9 @@ export async function makeView(canvas,map,progress) {
   shadeMap=markerTexture();
   progress('Planting the park',.28);
   const sky=new T.TextureLoader().loadAsync('data:image/jpeg;base64,'+document.getElementById('sky').textContent.trim());
-  const [park,earl]=await Promise.all(['park','earl'].map(async id=>loader.parseAsync(await packed(id),'')));
+  const names=hosted?CHARACTERS:CHARACTERS.slice(0,1);
+  const [park,...cast]=await Promise.all(['park',...names].map(async name=>
+    loader.parseAsync(await packed(name.toLowerCase()),'')));
   progress('Setting the light',.72);
   const panorama=await sky;
   panorama.colorSpace=T.SRGBColorSpace;
@@ -563,7 +565,7 @@ export async function makeView(canvas,map,progress) {
   mesh(warning,new T.CircleGeometry(1,48),floor);
   mesh(warning,boundary,danger,[0,0,.01]);
   const timer=mesh(warning,boundary,danger,[0,0,.014]);
-  earl.scene.traverse(o=>{
+  for(const model of cast)model.scene.traverse(o=>{
     if (!o.isSkinnedMesh)return;
     o.material.roughness=.71;
     o.material.metalness*=.43;
@@ -741,7 +743,7 @@ export async function makeView(canvas,map,progress) {
     }
     for(const p of world.players) {
       if(p.zone!==me.zone)continue;
-      if(!actors.has(p.id))actors.set(p.id,actor(scene,earl.scene,p,p.id===me.id));
+      if(!actors.has(p.id))actors.set(p.id,actor(scene,cast[p.slot].scene,p,p.id===me.id));
       const distance=camera.position.distanceTo(vec(p.x,p.y,p.z+1.36));
       const hide=!home && (p.id===me.id?pov.dist<.765||optic>.25:distance<1.13);
       const current=actors.get(p.id);

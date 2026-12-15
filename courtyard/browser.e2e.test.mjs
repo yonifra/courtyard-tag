@@ -78,8 +78,16 @@ class Park {
   }
   async team() {
     await this.page.getByText('4 / 4',{exact:true}).waitFor();
-    assert.equal(await this.page.getByRole('listitem').count(),4);
+    const roster=this.page.getByRole('listitem');
+    assert.equal(await roster.count(),4);
     assert.equal(this.state.players.length,4);
+    const names=['Earl','Victor','Noa','Rafi'];
+    const cast=await roster.getByRole('img').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label')));
+    assert.deepEqual(cast,this.state.players.map(p=>names[p.slot]));
+    assert.equal(new Set(cast).size,4);
+    const mine=this.state.players.find(p=>p.id===this.id);
+    const row=roster.filter({has:this.page.getByRole('img',{name:names[mine.slot],exact:true})});
+    assert.ok((await row.innerText()).includes(`${mine.name} (you)`));
   }
   async approachCar() {
     const player=()=>this.state.players.find(p=>p.id===this.id);
@@ -327,7 +335,7 @@ test('offline solo rivals give visible warnings, tag Earl out and allow a clean 
 });
 
 // AC: Four friends join by a private invitation and play together in real time.
-// Behavior: Host and three guests open the unzipped server → move and pulse → all see the same tags.
+// Behavior: Host and three guests join with distinct characters → move and pulse → all see the same tags.
 // @category: e2e
 // @dependency: full-system
 // @complexity: high

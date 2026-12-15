@@ -104,6 +104,7 @@
   <dialog id="dialog" aria-labelledby="dialogTitle">
     <h2 id="dialogTitle">Controls</h2>
     <p id="message"></p>
+    <div id="cast" role="group" aria-label="Characters assigned by room seat" hidden></div>
     <form id="enter" hidden>
       <fieldset id="rules">
         <legend>Game mode</legend>
@@ -111,7 +112,7 @@
         <label><input type="radio" name="rules" value="versus"><span><b>Versus</b>Players only. First to 7 KOs in the park or Sky Court wins.</span></label>
       </fieldset>
       <label for="name">Display name</label>
-      <input id="name" type="text" maxlength="18" autocomplete="off" placeholder="Earl" dir="auto">
+      <input id="name" type="text" maxlength="18" autocomplete="off" placeholder="Character name by default" dir="auto">
       <div id="hostCodeField" hidden>
         <label for="hostCode">Host code</label>
         <input id="hostCode" type="password" maxlength="128" autocomplete="off">

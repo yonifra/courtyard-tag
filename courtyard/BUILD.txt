@@ -11,8 +11,8 @@ Web game (from the repository root, Node.js 22+ and zip)
   npm test
   npm run test:browser
 
-The repository includes the four web inputs: .build/park.glb,
-.build/earl.glb, .build/ground.json and .build/maps/april.jpg. Only the
+The repository includes the web inputs in .build: park.glb, ground.json,
+maps/april.jpg, earl.glb, victor.glb, noa.glb, rafi.glb and portraits.png. Only the
 optional art rebuild needs the original photos and Earl_Vance.blend,
 which are kept out of Git. Browser tests use Playwright's matching Chrome
 for Testing if installed, otherwise system Chrome, plus unzip and OpenSSL
@@ -35,13 +35,26 @@ package, not the Vercel output. Use protocol 7 on both sides. Update the
 server and client together between games when car dimensions change:
 both builds embed ground.json for wheel contacts and collision bounds.
 
-Asset rebuild (from this directory, Blender 5.3, Python with Pillow, NumPy,
+Multiplayer cast (optional, Blender 5.3, from this directory)
+  blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python cast.py
+  npm run build
+
+cast.py imports the checked-in earl.glb to reuse its 13-bone bind pose.
+It builds three separate neutral skins, portraits.png, an editable studio
+(.build/Courtyard_Cast.blend) and front/back renders. No photos or park
+rebuild are needed. Keep the portraits in CHARACTERS order. The same
+room slot selects the name, portrait and animated mesh. Custom display
+names never select a character. Deploy the room package too when updating
+the default names for players who leave their display name blank.
+
+Neighborhood rebuild (optional, Blender 5.3, Python with Pillow, NumPy,
 SciPy, Shapely and scikit-image). Regenerate only when the art changes.
 
   mkdir -p .build/photos
   sips -s format jpeg -s formatOptions 98 "/path/to/Photos-1-001/"*.heic --out .build/photos
   python3 textures.py .build/photos
   blender -b --factory-startup --disable-autoexec ../Earl_Vance.blend --python-exit-code 1 --python earl_game.py
+  blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python cast.py
   blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python park.py -- save export plan earl w=1863 s=22
   node bake.mjs
   blender -b --factory-startup --disable-autoexec .build/Giborei_Israel.blend --python-exit-code 1 --python bake.py

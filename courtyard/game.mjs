@@ -1,5 +1,5 @@
 import ground from './.build/ground.json';
-import {addPlayer, alignCar, areaFor, available, BLASTERS, CAPACITY, CAR_HP, carAt, carCondition, clamp, COLORS, createWorld, doorAt,
+import {addPlayer, alignCar, areaFor, available, BLASTERS, CAPACITY, CAR_HP, carAt, carCondition, CHARACTERS, clamp, COLORS, createWorld, doorAt,
   drawProgress, ease, emptyInput, insideCharge, ITEM_COLORS, levelFrom, MAX_HEALTH, PROTOCOL, REJOIN_GRACE_MS,
   restart, RUN_SPEED, RUSH_TIME, SHIELDS, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
 import {makeView,scopeProgress} from './view.mjs';
@@ -34,6 +34,25 @@ let previousCar=-1,brakePointer,orbit=0,orbitUntil=0;
 let lastCharge,damageUntil=0;
 const me=()=>world.players.find(p=>p.id===id);
 const active=()=>mode!=='menu'&&!dialog.open&&!world.done&&!me().respawnAt;
+
+function portrait(slot) {
+  const image=document.createElement('i');
+  image.className='portrait';
+  image.style.backgroundPosition=`${slot*100/(CAPACITY-1)}% 0`;
+  image.style.color=COLORS[slot];
+  image.setAttribute('role','img');
+  image.setAttribute('aria-label',CHARACTERS[slot]);
+  image.title=CHARACTERS[slot];
+  return image;
+}
+
+for(const [slot,name] of CHARACTERS.entries()) {
+  const member=document.createElement('span');
+  const image=portrait(slot);
+  image.setAttribute('aria-hidden','true');
+  member.append(image,name);
+  $('cast').append(member);
+}
 
 function toast(message) {
   text('notice',message);
@@ -192,13 +211,17 @@ function modal(which,title,description,items) {
   release();
   text('dialogTitle',title);
   text('message',description);
+  show('cast',which==='enter'||which==='offline');
   for (const key of ['keymap','share','enter','offline','resume','again','problem'])show(key,items.includes(key));
   text('back',mode==='menu'?'Back':mode==='online'?'Leave room':'Main menu');
   show('copyHint',mode==='online');show('copyKey',mode==='online');
   show('gearHint',mode!=='explore');
   $('keyboard').open=!touch.matches&&innerHeight>=760&&mode!=='online';
   if(!dialog.open)dialog.showModal();
-  if(items.includes('enter'))$('name').focus();
+  if(items.includes('enter')) {
+    $('name').focus({preventScroll:true});
+    dialog.scrollTop=0;
+  }
   else if(items.includes('resume'))$('resume').focus();
   else if(items.includes('again'))$('again').focus();
   else $('back').focus();
@@ -288,7 +311,7 @@ function completed() {
 
 function enterRoom() {
   if(!hosted) {
-    modal('offline','Play with friends','The offline file plays solo. Run the included host for a private four-player room.',['offline']);
+    modal('offline','Play with friends','The offline file plays solo. Host a private room to give each player a different character.',['offline']);
     return;
   }
   const joining=!!roomInLink();
@@ -299,9 +322,9 @@ function enterRoom() {
   $('connect').disabled=false;
   const vs=ruleInLink()==='versus';
   modal('enter',joining?(vs?'Join Versus':'Join co-op'):'Private room',
-    joining?(vs?'Players only, in Sky Court and the park. First to seven KOs wins.':
-      'Tag any ten bots in the park and streets. Players cannot tag each other in co-op.'):
-    'Up to four players. Only people with your invitation link can join.',['enter']);
+    joining?(vs?'First to seven KOs wins. Your character is assigned when you join.':
+      'Tag ten bots together. Your character is assigned when you join.'):
+    'Invite up to three friends. Each player gets a different character automatically.',['enter']);
 }
 
 function setInvite() {
@@ -317,7 +340,7 @@ function showInvite() {
   if(mode!=='online'||!inviteLink||world.done)return;
   setInvite();
   const title=world.mode==='versus'?'Versus · Players only':'Courtyard · Co-op';
-  modal('invite','Invite friends',`${title}. Send this link to up to three friends. They can join mid-round.`,['share','resume']);
+  modal('invite','Invite friends',`${title}. You’re playing as ${CHARACTERS[me().slot]}. Send this link to up to three friends.`,['share','resume']);
   text('resume','Enter park');
 }
 
@@ -386,7 +409,10 @@ function applyState(msg,joining) {
     if(first&&!joining&&!msg.done)showInvite();
     else {
       canvas.focus({preventScroll:true});
-      if (!touch.matches&&!msg.done)toast('Click the park to take control, or use the arrow keys.');
+      if(!msg.done) {
+        const character=CHARACTERS[me().slot];
+        toast(touch.matches?`You’re playing as ${character}`:`Playing as ${character} · Click the park or use the arrow keys`);
+      }
     }
     setInvite();
   } else {
@@ -1087,13 +1113,11 @@ function hud(now) {
   text('team',`${world.players.length} / ${CAPACITY}`);
   $('players').replaceChildren(...world.players.map(p=>{
     const item=document.createElement('li');
-    const chip=document.createElement('i');
-    chip.style.backgroundColor=COLORS[p.slot];
     const total=document.createElement('b');total.textContent=String(p.tags);
     const place=p.away?'rejoining':p.respawnAt?'out':p.car>=0?'driving':p.zone==='park'?'park':'loft';
     const label=document.createElement('span');
     label.textContent=`${p.slot+1} · ${p.name}${p.id===id?' (you)':''} · ${place}`;
-    item.append(chip,label);
+    item.append(portrait(p.slot),label);
     if(versus) {
       const hp=document.createElement('small');
       hp.classList.toggle('low',p.health<=30);
@@ -1139,7 +1163,7 @@ async function boot() {
   if (!window.DecompressionStream)throw new Error('Use a recent Chrome, Edge, Safari or Firefox with WebGL 2.');
   view=await makeView(canvas,level,(s,n)=>{
     text('loadingText',s);$('progress').style.transform=`scaleX(${n})`;
-  });
+  },hosted);
   home();
   frame(performance.now());
   show('loading',false);
