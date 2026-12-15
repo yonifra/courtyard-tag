@@ -69,7 +69,9 @@ p{font-size:16px;line-height:1.5}
 #shade{background:linear-gradient(#07151459,transparent 17%,transparent 80%,#09161142)}
 #shade.hit{box-shadow:inset 0 0 8vmin 2vmin #d93824b0}
 .topLeft,.topRight,#radar,#tip,#equip{position:absolute}
-.topLeft{left:var(--pad);top:var(--pad)}
+.topLeft{left:var(--pad);top:var(--pad);bottom:calc(var(--pad) + 136px)}
+.topLeft:has(#chatLog:not([hidden])){display:flex;flex-direction:column;align-items:flex-start}
+.topLeft>*{flex:none}
 .topRight{right:var(--pad);top:var(--pad);display:flex;gap:8px}
 .topRight button{min-height:43px;background:#0b211ed9;padding:0 12px;border-color:#ffffff33}
 .mission{
@@ -122,6 +124,28 @@ p{font-size:16px;line-height:1.5}
 #players small{white-space:nowrap;color:var(--teal);font-weight:700}
 #players small.low{color:var(--alert)}
 #players b{color:var(--gold);padding-left:6px}
+#chatLog,#chatForm{display:flex;width:min(344px,calc(100vw - var(--left,var(--pad)) - var(--right,var(--pad))))}
+#chatLog{
+  flex-shrink:1;flex-direction:column;align-items:flex-start;justify-content:flex-end;gap:3px;
+  max-height:117px;overflow:clip;font-size:14px;font-weight:550;line-height:19px;
+}
+#chatLog:not(:empty){margin-top:8px;min-height:27px}
+#chatLog>div{flex:none;max-width:100%;overflow-wrap:anywhere;padding:4px 9px;border-radius:4px;background:#071d1ce6}
+#chatLog bdi:first-child{font-weight:800}
+.topLeft:has(#chatForm[hidden]) #chatLog>div{
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--chat-lines,4);
+  max-height:100%;overflow:hidden;
+}
+.topLeft:has(#chatForm:not([hidden])){z-index:1}
+.topLeft:has(#chatForm:not([hidden])) #chatLog{
+  justify-content:flex-start;max-height:min(40vh,216px);overflow-y:auto;scrollbar-width:thin;
+  pointer-events:auto;user-select:text;overscroll-behavior:contain;
+}
+#chatForm{gap:6px;margin-top:8px;pointer-events:auto}
+#chatForm input{flex:1;font-size:16px}
+#chatForm button{padding:0 12px;font-size:14px}
+#chatForm :focus-visible{outline-offset:1px}
+#chat[aria-expanded="true"]{border-color:var(--teal);color:var(--teal)}
 #optic{
   position:absolute;top:50%;left:50%;width:94vmin;height:94vmin;transform:translate(-50%,-50%);border-radius:50%;
   color:#ff5330;background:radial-gradient(closest-side,transparent 66%,#0815142b 83%,#040907e6 96%,#090e0c 97%);
@@ -182,7 +206,7 @@ fieldset input{width:17px;height:17px;min-height:0;flex-shrink:0;margin:0;accent
 fieldset span{font-weight:500;color:#d3ded6;font-size:13px}
 fieldset b{display:block;font-size:16px;color:var(--cream);margin-bottom:2px}
 label{display:block;font-weight:bold;font-size:14px;margin:20px 0 6px}
-form button{margin-top:16px;width:100%}
+#enter button{margin-top:16px;width:100%}
 .bottom button{flex:1;min-width:0}
 #keyboard summary{cursor:pointer;font-size:14px;color:var(--teal);padding:12px 0;font-weight:700}
 dl{display:grid;grid-template-columns:1fr auto;align-items:center;font-size:14px}
@@ -198,8 +222,13 @@ dt{color:#bdcfc6}
   .touchHint{display:block;padding:8px 0}
   #mobile{display:block}
   #hud{--left:max(14px,env(safe-area-inset-left));--right:max(14px,env(safe-area-inset-right));--bottom:max(20px,env(safe-area-inset-bottom));--pulse:clamp(82px,12vw,96px)}
-  .topLeft{left:var(--left);top:max(12px,env(safe-area-inset-top))}
+  .topLeft{left:var(--left);top:max(12px,env(safe-area-inset-top));bottom:calc(var(--bottom) + 218px)}
   .topRight{right:var(--right);top:max(12px,env(safe-area-inset-top))}
+  #chatLog{font-size:13px;line-height:17px;max-height:101px}
+  #chatLog:not(:empty){margin-top:6px;min-height:23px}
+  #chatLog>div{padding:3px 8px}
+  #chatForm{order:-1;margin:0 0 6px}
+  #hud:has(#chatForm:not([hidden])) :is(#tip,.topRight){display:none}
   #dash{max-width:calc(100vw - var(--left) - var(--right))}
   #mobile button,#pad{position:absolute;touch-action:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
   #mobile button{padding:0}
@@ -224,7 +253,7 @@ dt{color:#bdcfc6}
   #trap:not([hidden])+#toss{bottom:calc(var(--bottom) + var(--pulse) + 120px)}
   #use{bottom:32%;padding:0 10px;font-size:13px}
   #hud.driving #use{right:var(--right);bottom:calc(var(--bottom) + var(--pulse) + 12px);min-height:44px}
-  kbd,#tip,#invite span{display:none}
+  kbd,#tip,#invite span,#chat span{display:none}
   #radar{left:calc(var(--left) + 12px);bottom:calc(var(--bottom) + 126px);width:84px;height:84px}
   .mission{padding:8px 10px;gap:8px}
   .mission small{font-size:9px}
@@ -253,6 +282,7 @@ dt{color:#bdcfc6}
   .buttons button{min-width:116px;min-height:40px;font-size:13px;padding:0 12px}
   .emblem{font-size:27px}
   footer{position:absolute;bottom:17px;right:4vw}
+  .topLeft{bottom:64px}
   #radar{left:auto;right:27px;bottom:auto;top:64px;width:64px;height:64px}
   #players li{padding:2px 4px}
 }
@@ -266,14 +296,27 @@ dt{color:#bdcfc6}
   #equip{min-width:44px;padding:0 10px}
 }
 @media (orientation:portrait) and (max-height:570px) {
+  .topLeft{bottom:calc(var(--bottom) + 224px)}
   #hud #radar{left:calc(var(--left) + 12px);right:auto;top:auto;bottom:calc(var(--bottom) + 132px)}
 }
 @media (orientation:landscape) and (max-width:740px) {
   #notice{top:14px;font-size:12px;max-width:36vw;padding:6px 9px;width:max-content}
 }
 @media (orientation:landscape) and (pointer:coarse),(orientation:landscape) and (max-width:740px){
+  .topLeft{bottom:calc(var(--bottom) + 116px)}
+  #chatLog{max-width:41vw}
+  #chatForm{position:fixed;right:var(--right);top:max(12px,env(safe-area-inset-top));max-width:calc(100vw - var(--left) - var(--right) - 190px)}
+  .topLeft:has(#chatForm:not([hidden])){bottom:var(--bottom)}
+  #hud:has(#chatForm:not([hidden])) #pad{display:none}
   #trap{right:calc(var(--right) + var(--pulse) + 80px);bottom:calc(var(--bottom) + 12px);min-height:48px}
   #toss,#trap:not([hidden])+#toss{right:calc(var(--right) + var(--pulse) + 80px);bottom:calc(var(--bottom) + 76px);min-height:48px}
+}
+@media (orientation:landscape) and (max-height:420px) {
+  #players{grid-template-columns:repeat(2,max-content)}
+  #players li{max-width:min(32vw,220px)}
+}
+@media (orientation:landscape) and (max-height:360px) {
+  #chatLog{max-height:23px;--chat-lines:1}
 }
 @media (orientation:landscape) and (max-width:634px) {
   #toss,#trap:not([hidden])+#toss{right:auto;left:calc(var(--left) + 120px);bottom:calc(var(--bottom) + 12px)}
@@ -318,7 +361,11 @@ dt{color:#bdcfc6}
   #tip,#notice{top:max(162px,23%);max-width:86vw;width:max-content;font-size:13px}
 }
 @media (max-height:570px),(max-width:560px){.place{display:none}}
-@media (max-width:375px){#team{font-size:10px;padding-left:5px}.mission svg{display:none}.buttons button{font-size:13px;padding-inline:5px}}
+@media (max-width:375px){
+  #team{font-size:10px;padding-left:5px}.mission svg{display:none}.buttons button{font-size:13px;padding-inline:5px}
+  .topRight{gap:6px}
+  .topRight button{width:44px;padding:0}
+}
 ::selection{background:var(--gold);color:var(--deep)}
 input{caret-color:var(--gold)}
 input::placeholder{color:var(--mute)}

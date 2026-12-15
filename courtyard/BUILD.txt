@@ -31,7 +31,7 @@ and build with
   npm run build && node .build/online/vercel/web.mjs
 Publish only .build/online/vercel/public. Never serve the source tree,
 .build itself, or the entire ZIP. Railway uses the matching railway/
-package, not the Vercel output. Use protocol 7 on both sides. Update the
+package, not the Vercel output. Use protocol 8 on both sides. Update the
 server and client together between games when car dimensions change:
 both builds embed ground.json for wheel contacts and collision bounds.
 
@@ -102,10 +102,14 @@ specialists.mjs builds the cosmetic models for the scoped rifle, bazooka
 and missile in Three.js. They do not require a Blender asset rebuild.
 The two bake steps sample this motion into a 229-frame Blender performance.
 Run them once after each park rebuild on the newly generated .blend.
-rooms.mjs receives control inputs over /play. world.mjs owns hits,
-respawns, vehicle contacts, item availability and Flux pads. Pickup sites
-are fixed across builds of the same protocol. Room snapshots include
-ammo, cooldowns, active pads and pouches, car condition and missile paths.
+rooms.mjs receives control inputs over /play. After joining, clients can
+also send {type:"chat",text}. The server adds player, name and slot from
+the sender's seat and relays one event to everyone in that room, including
+the sender. Chat is not part of the simulation or saved in snapshots.
+world.mjs owns hits, respawns, vehicle contacts, item availability and
+Flux pads. Pickup sites are fixed across builds of the same protocol.
+Snapshots include ammo, cooldowns, active pads and pouches, car
+condition and missile paths.
 Clients animate each flight using the room clock. Only world.mjs resolves
 collisions and awards tags, including when someone joins mid-flight.
 The client never selects an authoritative score or player position. No

@@ -1100,6 +1100,67 @@ async function roomPeer(host,origin,hello) {
   return peer;
 }
 
+// AC: Everyone connected to the same Co-op or Versus room sees the sender and message.
+// Behavior: A guest sends a line → all four peers get one copy with the guest's real name, nobody outside does.
+// @category: integration
+// @dependency: rooms, WebSocket
+// @complexity: medium
+// ROI: 10
+test('room chat reaches all four peers, including the sender, and stays in the joined room',async t=>{
+  const server=gameServer({level,html:Buffer.from('local')});
+  t.after(()=>server.stop());
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const host='127.0.0.1:'+server.address().port;
+  for(const mode of ['coop','versus']) {
+    const connect=msg=>roomPeer(host,'http://'+host,{mode,...msg});
+    const owner=await connect({type:'create'}),outside=await connect({type:'create'});
+    const join=name=>connect({type:'join',room:owner.hello.room,name});
+    const guest=await join('Sam');
+    const team=[owner,guest,await join('Jo'),await join('Eli')];
+    const text='שלום 👋 <b>Meet by the lift</b>';
+    guest.send({type:'chat',text:`  ${text}  `,name:'Not Sam',slot:3,player:owner.hello.id,room:outside.hello.room});
+    const echo=await wait(guest,m=>m.type==='chat'||m.type==='error');
+    assert.deepEqual(echo,{type:'chat',text,player:guest.hello.id,name:'Sam',slot:1});
+    owner.send({type:'chat',text:'On my way'});
+    await Promise.all(team.map(peer=>wait(peer,m=>m.type==='chat'&&m.player===owner.hello.id)));
+    for(const peer of team) {
+      const lines=peer.messages.filter(m=>m.type==='chat');
+      assert.deepEqual(lines.map(m=>m.text),[text,'On my way']);
+      assert.deepEqual(lines[0],echo);
+    }
+    outside.send({type:'chat',text:'Other room'});
+    await wait(outside,m=>m.type==='chat'&&m.text==='Other room');
+    assert.deepEqual(outside.messages.filter(m=>m.type==='chat').map(m=>m.text),['Other room']);
+  }
+});
+
+// AC: Invalid or rapid chat is refused privately without interrupting the game.
+// Behavior: Send invalid lines and a burst → get notices → another player can still reply.
+// @category: edge-case
+// @dependency: rooms, WebSocket
+// @complexity: medium
+// ROI: 9
+test('room chat rejects empty, invalid, oversized and excessive messages without closing the room',async t=>{
+  const server=gameServer({level,html:Buffer.from('local')});
+  t.after(()=>server.stop());
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const host='127.0.0.1:'+server.address().port;
+  const connect=msg=>roomPeer(host,'http://'+host,msg);
+  const a=await connect({type:'create'}),b=await connect({type:'join',room:a.hello.room});
+  for(const text of [' \n\t ',42,'x'.repeat(161)])a.send({type:'chat',text});
+  for(let i=0;i<6;i++)a.send({type:'chat',text:`Line\n${i}`});
+  const warning=await wait(a,m=>m.type==='error'||(m.type==='notice'&&/slow down/i.test(m.message)));
+  assert.equal(warning.type,'notice');
+  assert.equal(a.messages.filter(m=>m.type==='notice').length,4);
+  b.send({type:'chat',text:'Thanks'});
+  await Promise.all([a,b].map(peer=>wait(peer,m=>m.type==='chat'&&m.text==='Thanks')));
+  assert.ok(!b.messages.some(m=>m.type==='notice'));
+  assert.deepEqual(b.messages.filter(m=>m.type==='chat').map(m=>m.text),
+    ['Line 0','Line 1','Line 2','Line 3','Line 4','Thanks']);
+});
+
 // AC: Every room seat has its own character, even when a player leaves.
 // Behavior: Join without names → replace the second player → keep everyone else's identity.
 // @category: integration

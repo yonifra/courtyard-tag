@@ -1,5 +1,5 @@
 import ground from './.build/ground.json';
-import {addPlayer, alignCar, areaFor, available, BLASTERS, CAPACITY, CAR_HP, carAt, carCondition, CHARACTERS, clamp, COLORS, createWorld, doorAt,
+import {addPlayer, alignCar, areaFor, available, BLASTERS, CAPACITY, CAR_HP, carAt, carCondition, CHARACTERS, CHAT_LIMIT, clamp, COLORS, createWorld, doorAt,
   drawProgress, ease, emptyInput, insideCharge, ITEM_COLORS, levelFrom, MAX_HEALTH, PROTOCOL, REJOIN_GRACE_MS,
   restart, RUN_SPEED, RUSH_TIME, SHIELDS, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
 import {makeView,scopeProgress} from './view.mjs';
@@ -11,6 +11,8 @@ function text(id,s) {
   if ($(id).textContent!==s)$(id).textContent=s;
 }
 const canvas=$('view'),dialog=$('dialog');
+const chatForm=$('chatForm'),chatInput=$('chatInput'),chatLog=$('chatLog');
+chatInput.maxLength=CHAT_LIMIT;
 const hosted=/^https?:$/.test(location.protocol);
 const roomServer=document.querySelector('meta[name="room-server"]')?.content;
 const roomInLink=()=>new URLSearchParams(location.hash.slice(1)).get('room');
@@ -32,8 +34,10 @@ let music=true,score,preparingScore=false;
 let footstep=0,previousZone='',lastRush=0,seenDone=false,finishTime=0;
 let previousCar=-1,brakePointer,orbit=0,orbitUntil=0;
 let lastCharge,damageUntil=0;
+let restoreLock=false;
 const me=()=>world.players.find(p=>p.id===id);
-const active=()=>mode!=='menu'&&!dialog.open&&!world.done&&!me().respawnAt;
+const active=()=>mode!=='menu'&&!dialog.open&&chatForm.hidden&&!world.done&&!me().respawnAt;
+const trapKey=()=>mode==='online'?'B':'T';
 
 function portrait(slot) {
   const image=document.createElement('i');
@@ -205,8 +209,43 @@ function capture() {
   acquisition?.catch(()=>toast('Drag to look, or use the arrow keys.'));
 }
 
+function openChat() {
+  if(mode!=='online'||dialog.open||!latest||world.done)return;
+  neutral();
+  restoreLock=document.pointerLockElement===canvas;
+  release();
+  chatForm.hidden=false;
+  $('chat').setAttribute('aria-expanded','true');
+  chatLog.scrollTop=chatLog.scrollHeight;
+  chatInput.focus({preventScroll:true});
+}
+
+function closeChat(returnToPlay=true) {
+  if(chatForm.hidden)return;
+  chatForm.hidden=true;
+  chatInput.value='';
+  $('chat').setAttribute('aria-expanded','false');
+  if(!returnToPlay)return;
+  if(restoreLock)capture();
+  else canvas.focus({preventScroll:true});
+}
+
+function receiveChat(msg) {
+  const follow=!chatForm.hidden&&chatLog.scrollTop+chatLog.clientHeight>=chatLog.scrollHeight-1;
+  const line=document.createElement('div');
+  const sender=document.createElement('bdi'),body=document.createElement('bdi');
+  sender.textContent=msg.name;
+  sender.style.color=COLORS[msg.slot];
+  body.textContent=msg.text;
+  line.append(sender,': ',body);
+  chatLog.append(line);
+  if(chatLog.childElementCount>24)chatLog.firstElementChild.remove();
+  if(follow)chatLog.scrollTop=chatLog.scrollHeight;
+}
+
 function modal(which,title,description,items) {
   panel=which;
+  closeChat(false);
   neutral();
   release();
   text('dialogTitle',title);
@@ -214,7 +253,8 @@ function modal(which,title,description,items) {
   show('cast',which==='enter'||which==='offline');
   for (const key of ['keymap','share','enter','offline','resume','again','problem'])show(key,items.includes(key));
   text('back',mode==='menu'?'Back':mode==='online'?'Leave room':'Main menu');
-  show('copyHint',mode==='online');show('copyKey',mode==='online');
+  for(const key of ['copyHint','copyKey','chatHint','chatKeys'])show(key,mode==='online');
+  text('trapShortcut',trapKey());
   show('gearHint',mode!=='explore');
   $('keyboard').open=!touch.matches&&innerHeight>=760&&mode!=='online';
   if(!dialog.open)dialog.showModal();
@@ -229,6 +269,8 @@ function modal(which,title,description,items) {
 
 function disconnect() {
   const previous=socket;
+  closeChat(false);
+  chatLog.replaceChildren();
   clearTimeout(retryTimer);
   rejoin=null;
   socket=null;
@@ -251,13 +293,15 @@ function home(clearRoom=false) {
 
 function begin() {
   if(dialog.open)dialog.close();
+  closeChat(false);
   panel='';roster='';pending=0;hitUntil=0;seenDone=false;finishTime=0;
   previousZone=me().zone;
   footstep=0;lastRush=0;lastCharge=null;damageUntil=0;
   show('menu',false);show('hud',true);show('notice',false);
-  show('invite',mode==='online');show('team',mode==='online');
+  for(const key of ['invite','team','players','chat','chatLog'])show(key,mode==='online');
+  text('trapKey',trapKey());
+  $('trap').title=`Drop Flux trap (${trapKey()})`;
   vehicleControls(me());
-  show('players',mode==='online');
   $('taskSvg').setAttribute('href',mode==='explore'?'#walk':'#pulse');
   tipUntil=performance.now()+7400;
   hud(performance.now());
@@ -507,7 +551,8 @@ function openRoom(hello,attempt=0) {
         text('connect','Create room');
         $('hostCode').focus();
       }
-    } else gameEvent(msg);
+    } else if(msg.type==='chat')receiveChat(msg);
+    else gameEvent(msg);
   };
   ws.onclose=event=>{
     clearTimeout(deadline);
@@ -565,7 +610,7 @@ function gameEvent(e) {
     if(e.kind==='health')toast(mode==='solo'?'Shield +1':'Health restored');
     else if(e.kind==='ammo')toast('Ammo refilled');
     else if(e.kind==='boom')toast(touch.matches?'ChasquiBoom · Tap Toss':'ChasquiBoom · G to throw');
-    else if(e.kind==='trap')toast(touch.matches?'Flux ready · Tap Trap':'Flux ready · T to drop');
+    else if(e.kind==='trap')toast(touch.matches?'Flux ready · Tap Trap':`Flux ready · ${trapKey()} to drop`);
     else if(e.kind==='sniper')toast(`${BLASTERS.sniper.name} · ${touch.matches?'Tap Focus':'Hold Z or right-click'} for ${BLASTERS.sniper.zoom}×`);
     else if(e.kind==='bazooka')toast(`Bazooka · ${BLASTERS.bazooka.capacity} missiles`);
     else toast(e.kind==='volt'?'Volt-16 · Rapid pulses':'Nova · Heavy pulses');
@@ -651,6 +696,18 @@ window.addEventListener('hashchange',()=>{
   if(hosted && view && roomInLink() && mode==='menu' && !dialog.open)enterRoom();
 });
 $('invite').onclick=showInvite;
+$('chat').onclick=()=>chatForm.hidden?openChat():closeChat();
+$('cancelChat').onclick=()=>closeChat();
+chatForm.onsubmit=e=>{
+  e.preventDefault();
+  const line=chatInput.value.trim();
+  if(line) {
+    if(socket?.readyState!==WebSocket.OPEN)return toast('Not connected. Message not sent.');
+    socket.send(JSON.stringify({type:'chat',text:line}));
+  }
+  closeChat();
+};
+canvas.addEventListener('click',()=>closeChat());
 $('copy').onclick=copyInvite;
 $('nativeShare').onclick=shareInvite;
 $('pause').onclick=controls;
@@ -766,7 +823,16 @@ actionButton('equip',()=>{
   canvas.focus({preventScroll:true});
 });
 window.addEventListener('keydown',e=>{
-  if(e.metaKey||e.ctrlKey||e.altKey||mode==='menu')return;
+  if(e.metaKey||e.ctrlKey||e.altKey||e.isComposing||mode==='menu')return;
+  if(!chatForm.hidden) {
+    if(e.code==='Escape'){e.preventDefault();closeChat();}
+    return;
+  }
+  if(e.code==='KeyT'&&mode==='online'&&!dialog.open) {
+    e.preventDefault();
+    if(!e.repeat)openChat();
+    return;
+  }
   if(e.code==='KeyP'&&!e.repeat){
     if(dialog.open&&panel==='controls')resume();
     else if (active())controls();
@@ -787,7 +853,7 @@ window.addEventListener('keydown',e=>{
   if(e.code==='KeyC')copyInvite();
   if(e.code==='KeyI')showInvite();
   if(e.code==='KeyQ')interact();
-  if(e.code==='KeyT')dropTrap();
+  if(e.code===`Key${trapKey()}`)dropTrap();
   if(e.code==='KeyG')toss();
   if(e.code==='KeyZ')updateFocus();
 });

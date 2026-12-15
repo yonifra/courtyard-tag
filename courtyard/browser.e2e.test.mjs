@@ -27,6 +27,8 @@ class Park {
   constructor(page,label) {
     this.page=page;
     this.label=label;
+    this.chat=page.getByRole('log',{name:'Room chat'});
+    this.message=page.getByRole('textbox',{name:'Room message'});
     this.errors=[];
     this.requests=[];
     this.frames=[];
@@ -64,6 +66,14 @@ class Park {
     await this.page.keyboard.press('p');
     await this.button('Leave room').click();
     await this.button('Create room').waitFor();
+  }
+  async say(line) {
+    await this.page.keyboard.press('t');
+    await this.message.waitFor();
+    await this.page.keyboard.type(line);
+    assert.equal(await this.message.inputValue(),line);
+    await this.page.keyboard.press('Enter');
+    await this.message.waitFor({state:'hidden'});
   }
   async turn(dx,dy) {
     await this.page.getByLabel('Third-person view of the neighborhood park').dispatchEvent('pointermove',
@@ -334,8 +344,50 @@ test('offline solo rivals give visible warnings, tag Earl out and allow a clean 
   } finally {await p.finish();}
 });
 
-// AC: Four friends join by a private invitation and play together in real time.
-// Behavior: Host and three guests join with distinct characters → move and pulse → all see the same tags.
+// AC: Players can type without triggering game actions and send from touch screens.
+// Behavior: Cancel a draft → send plain text by touch → leave the room and play solo without chat.
+// @category: e2e
+// @dependency: full-system
+// @complexity: medium
+// ROI: 9
+test('room chat keeps typing separate from play and supports touch',{timeout:90000},async t=>{
+  const p=await participant(t,'chat',{touch:true});
+  try {
+    await p.open(await startPackage(t));
+    await p.button('Create room').tap();
+    await p.join('Ari');
+    await p.button('Enter park').tap();
+    const keys=p.page.keyboard;
+    await keys.press('t');
+    assert.ok(await p.message.isVisible(),'T opens room chat');
+    await keys.type('wasd fepiqb');
+    assert.equal(await p.message.inputValue(),'wasd fepiqb');
+    await keys.press('Escape');
+    assert.ok(!await p.message.isVisible());
+    assert.equal(await p.chat.textContent(),'');
+    assert.equal(p.frames.length,0);
+    await p.resize(320,656);
+    await p.button('Chat').tap();
+    assert.equal(await p.message.inputValue(),'');
+    const line='שלום <b>Meet at the lift</b>';
+    await p.message.fill(line);
+    await p.snap('chat-portrait');
+    await p.button('Send').tap();
+    await p.chat.getByText(`Ari: ${line}`,{exact:true}).waitFor();
+    await p.resize(844,390);
+    await p.snap('chat-landscape');
+    await p.leave();
+    await p.button('Play solo').tap();
+    await keys.press('t');
+    assert.equal(await p.message.count(),0);
+    assert.equal(await p.chat.count(),0);
+    assert.equal(await p.button('Chat').count(),0);
+    assert.deepEqual(p.errors,[]);
+  } finally {await p.finish();}
+});
+
+// AC: Four friends join by a private invitation and play and chat together in real time.
+// Behavior: Host and three guests join → play and talk in both modes → all see the same tags and chat.
 // @category: e2e
 // @dependency: full-system
 // @complexity: high
@@ -386,6 +438,12 @@ test('the unzipped private host synchronizes four separate Chrome players', {tim
     await Promise.all(all.map(p=>p.page.getByText('Pigeons 1 / 16',{exact:true}).waitFor()));
     console.log('Four browser processes received each player’s pulses and the same pigeon tag.');
     await host.approachCar();
+    await host.button('Drop trap').waitFor();
+    await host.say('Meet by the car');
+    await Promise.all(all.map(p=>p.chat.getByText('Ari: Meet by the car',{exact:true}).waitFor()));
+    assert.ok(host.state.players[0].hasTrap);
+    await host.page.keyboard.press('b');
+    await host.reached(()=>host.state.traps.some(trap=>trap.owner===host.id));
     await host.button('Throw ChasquiBoom').waitFor();
     await host.page.keyboard.press('g');
     await Promise.all(all.map(p=>p.reached(()=>p.state.booms.some(b=>b.owner===host.id))));
@@ -413,6 +471,7 @@ test('the unzipped private host synchronizes four separate Chrome players', {tim
     const invite=await host.page.getByLabel('Private invitation').inputValue();
     assert.ok(invite.endsWith('&mode=versus'));
     await host.button('Enter park').click();
+    assert.equal(await host.chat.textContent(),'');
     await Promise.all(guests.map(async(p,i)=>{
       await p.open(invite);
       await p.page.getByRole('heading',{name:'Join Versus'}).waitFor();
@@ -454,6 +513,9 @@ test('the unzipped private host synchronizes four separate Chrome players', {tim
     await host.page.keyboard.press('q');
     await Promise.all(all.map(p=>p.reached(()=>p.state.players.some(q=>q.id===host.id&&q.zone==='park'))));
     assert.ok(all.every(p=>p.state.bots.length===0 && p.state.players[0].tags===1));
+    await guests[0].say('See you in the park!');
+    await Promise.all(all.map(p=>p.chat.getByText('Noa: See you in the park!',{exact:true}).waitFor()));
+    await host.snap('chat-versus');
     await host.page.getByRole('button',{name:/Enter loft/}).waitFor();
     await host.reached(()=>host.state.time>host.state.players.find(p=>p.id===host.id).travelUntil);
     await host.page.keyboard.press('q');

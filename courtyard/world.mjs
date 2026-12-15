@@ -1,5 +1,6 @@
 // Coordinates are shared with Blender: x/y on the ground, z above it. Angles in radians.
-export const PROTOCOL = 7;
+export const PROTOCOL = 8;
+export const CHAT_LIMIT = 160;
 export const CHARACTERS = ['Earl','Victor','Noa','Rafi'];
 export const CAPACITY = CHARACTERS.length;
 export const REJOIN_GRACE_MS = 20000;

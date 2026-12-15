@@ -2,7 +2,7 @@ import {createServer} from 'node:http';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
 import {WebSocket, WebSocketServer} from 'ws';
-import {CAPACITY, PROTOCOL, REJOIN_GRACE_MS, STEP, addPlayer, createWorld, emptyInput, restart, snapshot, stopCar, tick, validInput} from './world.mjs';
+import {CAPACITY, CHAT_LIMIT, PROTOCOL, REJOIN_GRACE_MS, STEP, addPlayer, createWorld, emptyInput, restart, snapshot, stopCar, tick, validInput} from './world.mjs';
 import {httpsOrigin} from './online/origin.mjs';
 
 // A client first sends {type:"create"|"join",version,name,room?,mode?}.
@@ -160,7 +160,7 @@ export function gameServer({level,html,publicOrigin:site,hostCode}) {
         const {id}=player;
         const previous=room.clients.get(id);
         const resumeKey=roomsOnly ? previous?.resumeKey??randomBytes(24).toString('base64url') : undefined;
-        room.clients.set(id,{socket,lastInput:now,resumeKey});
+        room.clients.set(id,{socket,lastInput:now,resumeKey,chatTimes:previous?.chatTimes??[]});
         // A reconnect can arrive before the heartbeat discovers a broken connection.
         previous?.socket.terminate();
         delete player.away;
@@ -176,6 +176,15 @@ export function gameServer({level,html,publicOrigin:site,hostCode}) {
         room.inputs.set(player.id,{...i,jump:prev.jump||i.jump,tap:prev.tap||i.tap,use:prev.use||i.use,
           trap:prev.trap||i.trap,toss:prev.toss||i.toss});
         room.clients.get(player.id).lastInput=now;
+      } else if (msg.type==='chat') {
+        if(typeof msg.text!=='string'||msg.text.length>CHAT_LIMIT||!/[^\s\p{C}]/u.test(msg.text))
+          return send(socket,{type:'notice',message:`Enter a message of up to ${CHAT_LIMIT} characters.`});
+        const times=room.clients.get(player.id).chatTimes;
+        while(times.length && now-times[0]>=5000)times.shift();
+        if(times.length>=5)return send(socket,{type:'notice',message:'Slow down. Try sending again in a few seconds.'});
+        times.push(now);
+        const text=msg.text.replace(/[\s\p{Cc}\u202a-\u202e\u2066-\u2069]+/gu,' ').trim();
+        broadcast(room,{type:'chat',player:player.id,name:player.name,slot:player.slot,text});
       } else if (msg.type==='restart') {
         if (!room.world.done || room.world.players[0]!==player)
           return send(socket,{type:'notice',message:'Only the host can replay a finished round.'});

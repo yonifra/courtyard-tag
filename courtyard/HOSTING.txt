@@ -45,6 +45,14 @@ at your own proxy or use a private network. No browser client receives
 filesystem access. Rooms, names and scores exist in memory only. An empty
 room expires in two minutes. Restarting the server clears all invitations.
 
+Room chat (Co-op and Versus): press T or tap the speech bubble. Type
+your message, then press Enter or tap Send. Esc or the X cancels it.
+Everyone connected to the room sees it below the player list, even
+across the park and Sky Court. The game keeps running while you type.
+Messages are limited to 160 characters and five per five seconds.
+Open chat to scroll back through recent messages. Leaving clears your
+history; the server does not save or replay chat for new arrivals.
+
 Move WASD / run Shift / jump Space / look mouse or arrows
 Draw or stow E / pulse click or F / hold right mouse or Z to focus while firing
 Invite I / copy invite C / use a mint lift or enter and exit a car Q
@@ -73,9 +81,10 @@ The burst can tag several bots or rivals and destroy cars. It respects
 cover and spares teammates. Both pickups use the usual pulse controls
 and yellow ammo cases. The bar under Ammo fills between shots.
 
-Pink diamonds give a Flux trap. Press T or tap Trap to drop a glowing
-pad. It affects one opponent or bot and expires after 20 seconds. Only
-one of your pads can be active. In solo or Co-op use them in the park.
+Pink diamonds give a Flux trap. Press B in a room, T in solo, or tap Trap
+to drop a glowing pad. It affects one opponent or bot and expires after
+20 seconds. Only one of your pads can be active. In solo or Co-op use
+them in the park.
 
 White pouches are ChasquiBoom pickups. Look for one on the south path
 to the BX or in Sky Court. Carry one at a time. Press G or tap Toss to

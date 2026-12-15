@@ -15,6 +15,7 @@
     <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5 2.8v18.4L21 12Z"/></symbol>
     <symbol id="people" viewBox="0 0 24 24"><circle cx="8.7" cy="8" r="3.7"/><path d="M2 20v-2a6.8 6.8 0 0 1 13.5 0v2M16 4.5a3.5 3.5 0 0 1 0 7m1.2 2.7c3.2 1 4.6 2.9 4.6 5.8"/></symbol>
     <symbol id="pauseicon" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+    <symbol id="chatIcon" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-5 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 9h8m-8 4h5"/></symbol>
     <symbol id="link" viewBox="0 0 24 24"><path d="m10 13.8 4-4m-5.6-.2 4-4a4.5 4.5 0 0 1 6.4 6.4l-3.5 3.5m.3-1.1-4 4a4.5 4.5 0 1 1-6.4-6.4l3.5-3.5"/></symbol>
     <symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 5.3-8 12-8 12S4 15.3 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.7"/></symbol>
     <symbol id="pulse" viewBox="0 0 24 24"><path d="M12 2v4m10 6h-4m-6 6v4M2 12h4"/><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2"/></symbol>
@@ -77,8 +78,15 @@
       <div id="rush" role="status" hidden><svg><use href="#chevrons"/></svg> Rush <span><i id="rushTime"></i></span></div>
       <div id="flock" hidden><svg><use href="#bird"/></svg><span id="birdCount"></span></div>
       <ul id="players" aria-label="Players and tags"></ul>
+      <div id="chatLog" role="log" aria-label="Room chat" hidden></div>
+      <form id="chatForm" hidden>
+        <input id="chatInput" type="text" aria-label="Room message" aria-description="Enter to send, Escape to cancel" placeholder="Message room…" dir="auto" autocomplete="off" enterkeyhint="send">
+        <button type="submit" class="primary">Send</button>
+        <button type="button" id="cancelChat" aria-label="Cancel message" title="Cancel (Esc)"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+      </form>
     </div>
     <div class="topRight">
+      <button id="chat" aria-label="Chat" aria-keyshortcuts="T" aria-controls="chatForm" aria-expanded="false" title="Room chat (T)" hidden><svg><use href="#chatIcon"/></svg><span>Chat</span><kbd>T</kbd></button>
       <button id="invite" aria-label="Invite friends" title="Invite friends (I)" hidden><svg><use href="#link"/></svg><span>Invite</span></button>
       <button id="pause" aria-label="Pause" title="Pause (P)"><svg><use href="#pauseicon"/></svg></button>
     </div>
@@ -90,7 +98,7 @@
     <button id="use" hidden><svg><use id="useIcon" href="#lift"/></svg><span id="useLabel">Enter loft</span><kbd aria-hidden="true">Q</kbd></button>
     <div id="tip"></div>
     <button id="equip"><svg><use href="#pulse"/></svg><span><span id="equipLabel">Draw</span><small id="loadout" hidden></small></span><kbd>E</kbd></button>
-    <button id="trap" aria-label="Drop trap" title="Drop Flux trap (T)" hidden><svg><use href="#flux"/></svg>Trap<kbd>T</kbd></button>
+    <button id="trap" aria-label="Drop trap" hidden><svg><use href="#flux"/></svg>Trap<kbd id="trapKey"></kbd></button>
     <button id="toss" aria-label="Throw ChasquiBoom" title="Throw ChasquiBoom (G)" hidden><svg><use href="#pouch"/></svg>Toss<kbd>G</kbd></button>
     <div id="mobile">
       <div id="pad"><i></i><svg><use href="#chevrons"/></svg></div>
@@ -148,10 +156,11 @@
           <dt>Draw or stow</dt><dd>E</dd>
           <dt>Light pulse</dt><dd>Click or F</dd>
           <dt>Focus</dt><dd>Right click or Z</dd>
-          <dt>Drop Flux trap</dt><dd>T</dd>
+          <dt>Drop Flux trap</dt><dd id="trapShortcut">T</dd>
           <dt>Throw ChasquiBoom</dt><dd>G</dd>
           <dt>Enter / exit car or lift</dt><dd>Q</dd>
           <dt>Drive · steer · brake</dt><dd>W / S · A / D · Space</dd>
+          <dt id="chatHint">Chat · send · cancel</dt><dd id="chatKeys">T · Enter · Esc</dd>
           <dt id="copyHint">Invite · copy link</dt><dd id="copyKey">I · C</dd>
           <dt>Menu</dt><dd>P or Esc</dd>
         </dl>
