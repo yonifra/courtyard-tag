@@ -36,24 +36,28 @@ function footPath(phase,run,stride,stance,sideways) {
 function legGoal(p,area,side,weight,run,length,stance,forward,left,air) {
   const phase=(p.stride+(side===1?0:.5))%1;
   const {travel,roll,lift}=footPath(phase,run,length,stance,left);
+  const crouch=ease(p.low),prone=ease(p.low-1);
   const d=weight*travel;
   const cross=abs(left)*weight;
-  let x=side*(.126-.033*weight+.019*p.draw+.03*cross)+left*d;
+  let x=side*(.126-.033*weight+.019*p.draw+.03*cross+.046*crouch)+left*d;
   let z=-.008+forward*d+side*(.139*cross+.046*p.draw*(1-weight));
+  const pull=cos(phase*TAU)*weight;
+  x=mix(x,side*(.203+.048*pull),prone);
+  z=mix(z,-.706+.108*pull,prone);
   const cx=cos(p.heading),sx=sin(p.heading);
   const wx=p.x-x*cx+z*sx,wy=p.y+x*sx+z*cx;
   const floor=elevation(area,wx,wy);
   const toe=elevation(area,wx+.206*sx,wy+.206*cx);
   const heel=elevation(area,wx-.083*sx,wy-.083*cx);
   const grade=clamp((toe-heel)/.289,-.37,.37);
-  let pitch=weight*roll*forward-Math.atan(grade);
+  let pitch=mix(weight*roll*forward,1.36-.1*pull,prone)-Math.atan(grade);
   // Rotate the sole about the point touching the surface, not about the ankle.
   const edge=pitch>0?.206:-.083;
   const adjustment=.203*sin(pitch)+edge*(1-cos(pitch));
-  z+=adjustment;
+  z+=adjustment*(1-prone);
   const support=max(floor+.203*cos(pitch),toe+.203*cos(pitch)+.206*sin(pitch),
     heel+.203*cos(pitch)-.083*sin(pitch));
-  let y=clamp(support-p.z,.026,.405)+lift*weight*(1-.39*abs(left));
+  let y=clamp(support-p.z,.026,.405)+lift*weight*(1-.39*abs(left))*(1-.38*crouch-.5*prone);
   if(air) {
     const lead=side*cos(TAU*p.stride);
     const rising=clamp(p.vz/5.45,-1,1);
@@ -108,9 +112,12 @@ export function bindMotion(avatar) {
     const moving=max(.23,p.speed);
     const left=(p.stepY*sx-p.stepX*cx)/moving;
     const forward=(p.stepX*sx+p.stepY*cx)/moving;
-    const {run,length,stance}=gait(p.speed,left);
+    const {run,length,stance}=gait(p.speed,left,p.low);
+    const crouch=ease(p.low),prone=ease(p.low-1);
+    const grade=prone?clamp(Math.atan2(elevation(area,p.x+.65*sx,p.y+.65*cx)-
+      elevation(area,p.x-.65*sx,p.y-.65*cx),1.3),-.4,.4):0;
     const phase=p.stride*TAU;
-    const walk=ease(p.speed/1.86)*ground;
+    const walk=ease(p.speed/(1.86-.66*crouch-.52*prone))*ground;
     const drive=clamp((speed-p.speed)/2.8,-1,1)*ground;
     const turn=clamp(p.turn/5,-1,1);
     const aim=ease(p.draw);
@@ -125,7 +132,7 @@ export function bindMotion(avatar) {
     const shift=walk*cos(cycle);
     const twist=walk*sin(cycle-.12)*forward;
     const weight=walk*(1-run*.46);
-    rotation.Pelvis=rotate(.029*walk,twist*(.096+.04*run)+.154*left*aim,
+    rotation.Pelvis=rotate(.029*walk+.21*crouch+(1.26-grade)*prone,twist*(.096+.04*run)+.154*left*aim,
       (.046-.023*run)*shift-.035*left*walk);
     const spread=poseLegs(p,area,walk,run,length,stance,forward,left,air);
     const motion=vec((.032-.016*run)*shift-.016*turn,0,.011*weight*sin(2*cycle)-.022*kick);
@@ -137,11 +144,15 @@ export function bindMotion(avatar) {
       const available=sqrt(max(.07,.711**2-dx*dx-dz*dz));
       motion.y=min(motion.y,point.y+available-leg.hip.y);
     }
-    motion.y=max(-.20,motion.y);
+    motion.y=mix(max(-.20,motion.y),-.46-walk*(.031-.021*cos(2*cycle)),crouch);
+    motion.y=mix(motion.y,-.61-.116*grade+.012*walk*cos(2*phase),prone);
+    motion.z-=.158*crouch-.042*prone;
     hip.position.copy(hipRest).add(motion);
     for(const {side,goal,hip:position} of spread) {
+      const outward=side==='L'?1:-1;
+      const knee=vec(outward*(.137+.23*crouch+.57*prone)+.39*left*(1-prone),-.46*prone,1-prone);
       const leg=solve(bind['Thigh'+side],bind['Shin'+side],bind['Foot'+side],
-        position.add(motion),goal.point,vec((side==='L'?.137:-.137)+.39*left,0,1));
+        position.add(motion),goal.point,knee);
       rotation['Thigh'+side]=leg.upper;
       rotation['Shin'+side]=leg.lower;
       rotation['Foot'+side]=goal.rotation;
@@ -150,9 +161,10 @@ export function bindMotion(avatar) {
     const action=1-aim*.69;
     const pitch=.031*walk+.176*run*walk*forward*action+.094*drive+.134*landing+.095*aim
       -.28*p.pitch*aim-.067*kick+.016*walk*sin(2*cycle);
-    rotation.Chest=rotate(pitch+.082*toss,-(.139+.068*run)*twist*action-.062*turn-.184*aim-.38*follow*aim+.18*toss,
+    const lean=mix(mix(pitch+.082*toss,.54+.17*pitch,crouch),1.365-grade+.017*shift,prone);
+    rotation.Chest=rotate(lean,-(.139+.068*run)*twist*action-.062*turn-.184*aim-.38*follow*aim+.18*toss,
       -.041*shift*action+.094*turn-.077*left*walk+.028*kick);
-    rotation.Head=rotate(-.61*p.pitch*aim+.047*run*walk-.013*kick+.032*landing,
+    rotation.Head=rotate(-.61*p.pitch*aim+.047*run*walk-.013*kick+.032*landing+.05*crouch+(.75-grade)*prone,
       -.9*follow-.04*turn,-.013*shift+.029*turn);
     const shoulderCenter=vec(0,1.484,-.001).sub(bind.Chest).applyQuaternion(rotation.Chest).add(torso);
     const aimFrame=rotate(-p.pitch,-follow,0);
@@ -179,12 +191,20 @@ export function bindMotion(avatar) {
       const ready=right?vec(-.323,1.271,.377):vec(.208,1.222,.415);
       ready.add(motion);
       wrist.lerp(ready,wind).lerp(raised,extension);
+      if(prone) {
+        // A reaching hand and the opposite knee advance together.
+        const stroke=s*walk*cos(phase);
+        const hand=vec(s*(.247+.045*stroke),.143+.05*max(0,s*walk*sin(phase)),.824-.114*stroke);
+        hand.y+=clamp(elevation(area,p.x-hand.x*cx+hand.z*sx,p.y+hand.x*sx+hand.z*cx)-p.z,-.32,.32);
+        wrist.lerp(hand.lerp(raised,extension),prone);
+      }
       if(!right&&toss>0) {
         const reach=arc(tossAge,.066,.19);
-        wrist.lerp(vec(.347,1.94-.34*reach,.08+.54*reach).add(motion),toss);
+        wrist.lerp(vec(.347,1.94-.34*reach-.55*prone,.08+.54*reach).add(motion),toss);
       }
-      const arm=solve(bind[upper],bind[lower],palm[side],shoulder,wrist,
-        vec(s*(.35+.29*aim),-.82+.16*pump,-.93+.54*extension));
+      const elbow=vec(s*(.35+.29*aim),-.82+.16*pump,-.93+.54*extension);
+      if(prone)elbow.lerp(vec(s*.83,-.69,-.18),prone);
+      const arm=solve(bind[upper],bind[lower],palm[side],shoulder,wrist,elbow);
       rotation[upper]=arm.upper;
       rotation[lower]=arm.lower;
       if(right) {

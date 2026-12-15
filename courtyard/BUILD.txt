@@ -108,10 +108,12 @@ Run them once after each park rebuild on the newly generated .blend.
 rooms.mjs receives control inputs over /play. The one-shot select field
 is a 1-based BLASTER_SLOTS index (0 for no change). Only the simulation
 grants slots. The selected supply is in ammo, the others in reserve.
-After joining, clients can also send {type:"chat",text}.
-The server adds player, name and slot from
-the sender's seat and relays one event to everyone in that room, including
-the sender. Chat is not part of the simulation or saved in snapshots.
+The stance request is also one-shot (stand, crouch, crawl or the empty
+string). The simulation checks clearance and sends both the stance and
+the transition depth (low) for the camera, character rig and visibility.
+After joining, clients can also send {type:"chat",text}. The server adds
+player, name and slot from the sender's seat and relays one event to the
+whole room, including the sender. Chat is not saved in snapshots.
 world.mjs owns hits, respawns, vehicle contacts, item availability and
 Flux pads. Pickup sites are fixed across builds of the same protocol.
 Snapshots include ammo, cooldowns, active pads and pouches, car

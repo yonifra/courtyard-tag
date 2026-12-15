@@ -344,6 +344,56 @@ test('offline solo rivals give visible warnings, tag Earl out and allow a clean 
   } finally {await p.finish();}
 });
 
+// AC: Players can crouch and crawl using keyboard or touch, and the other player sees the same stance.
+// Behavior: Crouch and type → crawl past a teammate → stand again and enter a new game.
+// @category: e2e
+// @dependency: full-system
+// @complexity: medium
+// ROI: 10
+test('keyboard and touch stances reach both room players and stay independent of chat',{timeout:120000},async t=>{
+  const [a,b]=await Promise.all([participant(t,'stance',{touch:true}),participant(t,'observer')]);
+  const both=(index,stance)=>Promise.all([a,b].map(p=>p.reached(()=>p.state?.players[index]?.stance===stance)));
+  try {
+    await a.open(await startPackage(t));
+    await a.button('Create room').tap();
+    await a.join('One');
+    await a.button('Enter park').waitFor();
+    const link=await a.page.getByLabel('Private invitation').inputValue();
+    await a.button('Enter park').tap();
+    await b.open(link);
+    await b.join('Two');
+    await b.page.getByText('2 / 4',{exact:true}).waitFor();
+    await b.page.keyboard.press('x');
+    await both(1,'crouch');
+    await a.button('Crawl').tap();
+    await both(0,'crawl');
+    await b.say('exit via the park');
+    await a.chat.getByText('Two: exit via the park',{exact:true}).waitFor();
+    assert.equal(b.state.players[1].stance,'crouch');
+    await b.snap('crouch');
+    await a.page.keyboard.down('w');
+    await b.reached(()=>b.state.players[0].speed>.5);
+    await a.snap('crawl');
+    await a.page.keyboard.up('w');
+    await a.resize(320,656);
+    await a.button('Crouch').tap();
+    await both(0,'crouch');
+    await b.page.keyboard.press('v');
+    await both(1,'crawl');
+    await a.snap('stances-portrait');
+    await b.page.keyboard.press('v');
+    await a.button('Crouch').tap();
+    await Promise.all([both(0,'stand'),both(1,'stand')]);
+    await Promise.all([a.leave(),b.leave()]);
+    await a.button('Explore the park').tap();
+    await a.page.keyboard.press('v');
+    await a.page.getByRole('button',{name:'Crawl',pressed:true}).waitFor();
+    await a.button('Jump').tap();
+    await a.page.getByRole('button',{name:'Crawl',pressed:false}).waitFor();
+    assert.deepEqual([...a.errors,...b.errors],[]);
+  } finally {await Promise.all([a.finish(),b.finish()]);}
+});
+
 // AC: Players can type without triggering game actions and send from touch screens.
 // Behavior: Cancel a draft → send plain text by touch → leave the room and play solo without chat.
 // @category: e2e

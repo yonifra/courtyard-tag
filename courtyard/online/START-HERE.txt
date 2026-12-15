@@ -51,11 +51,14 @@ With Node.js 22+ installed, install any missing CLIs and sign in:
    Giborei_Israel.html still works offline.
 
 In Co-op or Versus, press T or tap the speech bubble to chat. Enter or
-Send shares the message with everyone in the room; Esc or X cancels.
+Send shares the message with everyone in the room; Esc or the close
+button cancels.
 Recent messages appear below the player list. The server does not save
 chat. Drop a Flux trap with B in a room or T in solo.
 Collect gear without switching. Use 1-5 or tap an inventory slot to
 select it. The gold slot is active and each has a separate supply.
+Press X to crouch or V to crawl, or use the matching touch buttons.
+Repeat the control or press Jump to stand when you have headroom.
 
 Anyone with an invitation can use an available place. Invitations and host
 codes do not restrict downloads of the public website. Keep the tab open

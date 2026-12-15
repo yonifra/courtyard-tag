@@ -2,7 +2,7 @@ import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone} from 'three/addons/utils/SkeletonUtils.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {areaFor,available,BLASTERS,BOOM_RADIUS,CAR_HP,CHARACTERS,COLORS,clamp,ease,elevation,ITEM_COLORS,
+import {areaFor,available,BLASTERS,bodyZ,BOOM_RADIUS,CAR_HP,CHARACTERS,COLORS,clamp,ease,elevation,ITEM_COLORS,markerVisible,
   missilePoint,RUN_SPEED,RUSH_TIME,TRAP_RADIUS,viewpoint,WALK_SPEED} from './world.mjs';
 import {accent,bindMotion,pigeonPose} from './motion.mjs';
 import {specialists} from './specialists.mjs';
@@ -482,7 +482,7 @@ function actor(scene,template,p,own) {
   shield.rotation.x=-PI/2;
   const shadow=blob(scene,1.04);
   let last=-1;
-  function repaint(p,world,firstPerson,distance) {
+  function repaint(p,world,firstPerson,distance,viewer) {
     const area=areaFor(world.level,p);
     root.visible=!firstPerson&&!p.respawnAt&&!p.away;
     avatar.visible=shadow.visible=p.car<0&&!p.respawnAt&&!p.away;
@@ -490,6 +490,8 @@ function actor(scene,template,p,own) {
     root.position.set(p.x,p.z,-p.y);
     root.rotation.y=PI-p.heading;
     if(nameplate) {
+      nameplate.visible=markerVisible(world,viewer,p);
+      nameplate.position.y=bodyZ(p,1.95)-p.z+.24;
       const size=Math.min(1,distance/4.25);
       nameplate.scale.set(1.88*size,.34*size,1);
     }
@@ -506,6 +508,8 @@ function actor(scene,template,p,own) {
     animate(kick,p.blaster);
     shield.visible=world.time<p.shieldUntil;
     groundShadow(shadow,area,p.x,p.y);
+    shadow.scale.y=1.31+ease(p.low-1);
+    if(p.low>1)shadow.rotateZ(-p.heading);
     shadow.material.opacity=.61-.32*p.air;
   }
   return {
@@ -744,11 +748,11 @@ export async function makeView(canvas,map,progress,hosted) {
     for(const p of world.players) {
       if(p.zone!==me.zone)continue;
       if(!actors.has(p.id))actors.set(p.id,actor(scene,cast[p.slot].scene,p,p.id===me.id));
-      const distance=camera.position.distanceTo(vec(p.x,p.y,p.z+1.36));
-      const hide=!home && (p.id===me.id?pov.dist<.765||optic>.25:distance<1.13);
+      const distance=camera.position.distanceTo(vec(p.x,p.y,bodyZ(p,1.36)));
+      const hide=!home && (p.id===me.id?pov.dist<.765+.5*ease(p.low-1)||optic>.25:distance<1.13);
       const current=actors.get(p.id);
       for(const {event} of queued)if(event.player===p.id)current.fire(world.time);
-      current.repaint(p,world,hide,distance);
+      current.repaint(p,world,hide,distance,me);
     }
     for (const {event,who} of queued) {
       if(event.kind==='missile' || (event.player===me.id&&optic>.25))continue;

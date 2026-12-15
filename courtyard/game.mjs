@@ -1,7 +1,7 @@
 import ground from './.build/ground.json';
 import {addPlayer, alignCar, ammoFor, areaFor, available, BLASTERS, BLASTER_SLOTS, CAPACITY, CAR_HP, carAt, carCondition,
   CHARACTERS, CHAT_LIMIT, clamp, COLORS, createWorld, doorAt, drawProgress, ease, emptyInput, insideCharge,
-  ITEM_COLORS, levelFrom, MAX_HEALTH, PROTOCOL, REJOIN_GRACE_MS,
+  ITEM_COLORS, levelFrom, markerVisible, MAX_HEALTH, PROTOCOL, REJOIN_GRACE_MS,
   restart, RUN_SPEED, RUSH_TIME, SHIELDS, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
 import {makeView,scopeProgress} from './view.mjs';
 import {createMusic} from './music.mjs';
@@ -428,6 +428,7 @@ function sendControls() {
     socket.send(JSON.stringify({type:'input',input}));
     input.tap=input.jump=input.use=input.trap=input.toss=false;
     input.select=0;
+    input.stance='';
     onlineFrame=performance.now();
   }
 }
@@ -475,7 +476,7 @@ function applyState(msg,joining) {
         return {...p};
       }
       for (const k of ['name','tags','slot','grounded','shieldUntil','travelUntil','away','rush','health',
-        'blaster','ammo','reserve','hasTrap','hasBoom','cooldown','slowCycle'])prior[k]=p[k];
+        'blaster','ammo','reserve','hasTrap','hasBoom','cooldown','slowCycle','stance'])prior[k]=p[k];
       return prior;
     });
     for (const b of msg.bots)world.bots[b.id].tagged=b.tagged;
@@ -578,7 +579,7 @@ function networkStep(dt) {
   for (const p of world.players) {
     const update=latest.players.find(q=>q.id===p.id);
     if(!update)continue;
-    for(const a of ['x','y','z','viewZ','vx','vy','vz','air','turn','land','focus','stride','speed','stepX','stepY','heading','pitch','yaw'])
+    for(const a of ['x','y','z','viewZ','vx','vy','vz','air','turn','land','focus','stride','speed','stepX','stepY','heading','pitch','yaw','low'])
       p[a]+=(update[a]-p[a])*k;
     if(p.car>=0) {
       const car=world.cars[p.car];
@@ -759,6 +760,12 @@ function selectSlot(slot) {
   canvas.focus({preventScroll:true});
 }
 
+function toggleStance(stance) {
+  if(!active()||me().car>=0)return;
+  input.stance=me().stance===stance?'stand':stance;
+  sendControls();
+}
+
 function updateFocus() {
   if(!active()||mode==='explore'||me().car>=0)return;
   input.focus=mouseFocus||touchFocus||keys.has('KeyZ');
@@ -778,6 +785,8 @@ function actionButton(key,press) {
 }
 
 actionButton('use',interact);
+actionButton('crouch',()=>toggleStance('crouch'));
+actionButton('crawl',()=>toggleStance('crawl'));
 actionButton('trap',dropTrap);
 actionButton('toss',toss);
 actionButton('focus',()=>{
@@ -898,6 +907,8 @@ window.addEventListener('keydown',e=>{
     else input.jump=true;
   }
   if(e.code==='KeyE')equip();
+  if(e.code==='KeyX')toggleStance('crouch');
+  if(e.code==='KeyV')toggleStance('crawl');
   if(/^Digit[1-5]$/.test(e.code))selectSlot(Number(e.code.at(-1)));
   if(e.code==='KeyF')trigger();
   if(e.code==='KeyC')copyInvite();
@@ -1102,7 +1113,7 @@ function drawRadar(p) {
       dot(dx/s,dy/s,11,'#fff9e4');dot(dx/s,dy/s,8,'#fa4939');
     } else dot(dx/s,dy/s,6.1,'#ffc74f');
   }
-  for(const friend of world.players)if(friend.zone===p.zone&&friend.id!==id&&!friend.respawnAt&&!friend.away)
+  for(const friend of world.players)if(markerVisible(world,p,friend))
     dot((friend.x-p.x)*k,(p.y-friend.y)*k,7.1,COLORS[friend.slot]);
   radar.restore();
   radar.fillStyle='#ffffff30';radar.beginPath();radar.moveTo(0,0);
@@ -1143,6 +1154,10 @@ function hud(now) {
   show('health',versus);
   show('ammo',mode!=='explore'&&!driving&&!p.respawnAt);
   inventoryHud(p);
+  for(const name of ['crouch','crawl']) {
+    const pressed=String(p.stance===name);
+    if($(name).getAttribute('aria-pressed')!==pressed)$(name).setAttribute('aria-pressed',pressed);
+  }
   const capacity=BLASTERS[p.blaster].capacity;
   show('cycle',p.slowCycle && p.cooldown>0 && p.ammo>0);
   if(!$('cycle').hidden)$('cycle').style.transform=`scaleX(${clamp(1-p.cooldown/p.slowCycle,0,1)})`;

@@ -7,7 +7,7 @@ import WebSocket from 'ws';
 import ground from './.build/ground.json' with {type:'json'};
 import {gameServer} from './rooms.mjs';
 import {levelFrom, addPlayer, emptyInput, move, createWorld, elevation, target, tick, STEP, PROTOCOL, BLASTER_SLOTS,
-  doorAt, restart, snapshot, VERSUS_GOAL, flying, BIRD_FLIGHT, RUN_SPEED, TARGET_COUNT, viewpoint} from './world.mjs';
+  doorAt, markerVisible, restart, snapshot, VERSUS_GOAL, flying, BIRD_FLIGHT, RUN_SPEED, TARGET_COUNT, viewpoint} from './world.mjs';
 import {pigeonPose} from './motion.mjs';
 
 const level=levelFrom(ground);
@@ -64,6 +64,109 @@ test('descending stair flights does not introduce vertical steps or repeated cam
       last=delta;
     }
     assert.equal(p.z,0);
+  }
+});
+
+// AC: Crouching and crawling lower the player and camera and limit movement even while sprint is held.
+// Behavior: Toggle each stance on a flat stretch → move and stop → stand before jumping.
+// @category: core-functionality
+// @dependency: shared movement, camera
+// @complexity: medium
+// ROI: 10
+test('low stances persist, reduce movement and smoothly lower the camera',()=>{
+  for(const mode of ['explore','solo','coop','versus']) {
+    const w=createWorld(level,mode),p=addPlayer(w,'one','One');
+    Object.assign(p,{zone:'park',x:0,y:-39,z:0,viewZ:0,pitch:0,yaw:Math.PI/2});
+    const input=emptyInput(p.yaw,0),inputs=new Map([[p.id,input]]);
+    const eye=()=>viewpoint(w.level,p).eye[2];
+    const height=eye();
+    for(const stance of ['crouch','crawl']) {
+      Object.assign(input,{stance,forward:1,run:true});
+      const start=p.x,before=eye();
+      for(let j=0;j<60;j++) {
+        const previous=eye();
+        tick(w,inputs);
+        assert.ok(Math.abs(previous-eye())<.1,'Camera snapped');
+      }
+      assert.ok(eye()<before-.4);
+      assert.equal(snapshot(w).players[0].stance,stance);
+      const distance=p.x-start;
+      assert.ok(stance==='crawl'?distance>.45&&distance<1:distance>1&&distance<1.8,`${stance} moved ${distance}`);
+      input.forward=0;
+      for(let j=0;j<15;j++)tick(w,inputs);
+      assert.equal(p.stance,stance);
+    }
+    input.jump=true;
+    for(let j=0;j<40;j++)tick(w,inputs);
+    assert.equal(p.stance,'stand');
+    assert.ok(p.grounded && Math.abs(eye()-height)<.01);
+    input.jump=true;input.stance='crawl';
+    tick(w,inputs);
+    assert.ok(!p.grounded && p.stance==='stand');
+  }
+});
+
+// AC: A low opening permits crawling but must not let players rise into solid scenery.
+// Behavior: Approach the gap → crawl underneath → try to stand → emerge and stand clear.
+// @category: edge-case
+// @dependency: shared movement, collision
+// @complexity: medium
+// ROI: 9
+test('players must fit under cover before entering, getting up or jumping',()=>{
+  const map=levelFrom({...ground,cars:[],surfaces:[],blocks:[[4,-39,1.8,2,0,1.5,.87],[10,-39,.06,2,0,2.1,-.3]]});
+  const w=createWorld(map,'explore'),p=addPlayer(w,'one','One');
+  Object.assign(p,{x:0,y:-39,z:0,viewZ:0,yaw:Math.PI/2,heading:Math.PI/2});
+  const input={...emptyInput(p.yaw,0),forward:1},inputs=new Map([[p.id,input]]);
+  const advance=steps=>{for(let j=0;j<steps;j++)tick(w,inputs);};
+  advance(80);
+  assert.ok(p.x>1 && p.x<2);
+  input.stance='crouch';advance(45);
+  assert.ok(p.x<2);
+  input.stance='crawl';advance(165);
+  assert.ok(p.x>3 && p.x<5);
+  for(const attempt of [{stance:'stand'},{stance:'crouch'},{jump:true}]) {
+    Object.assign(input,attempt);
+    assert.ok(tick(w,inputs).some(e=>e.type==='notice'&&e.player===p.id));
+    assert.ok(p.grounded && p.stance==='crawl');
+  }
+  advance(240);
+  assert.ok(p.x>6.5);
+  input.stance='stand';advance(40);
+  assert.equal(p.stance,'stand');
+  Object.assign(p,{x:9,vx:0});
+  input.stance='crawl';advance(75);
+  input.forward=-1;advance(75);
+  assert.ok(p.stance==='crawl' && p.x<8.5,'Lowering near a wall must leave room to back away');
+});
+
+// AC: Low stances change the actual space occupied by a player, not just the rendered pose.
+// Behavior: Duck behind a low screen → clear the old tag line → move out where the lower pose is visible.
+// @category: core-functionality
+// @dependency: shared simulation, visibility
+// @complexity: medium
+// ROI: 10
+test('low players fit behind cover without becoming invisible in the open',()=>{
+  const map=levelFrom({...ground,cars:[],surfaces:[],blocks:[[5,-39,.1,2,0,1.43,-.3]]});
+  const w=createWorld(map,'versus'),p=addPlayer(w,'a','One'),q=addPlayer(w,'b','Two');
+  Object.assign(p,{zone:'park',x:0,y:-39,z:0,viewZ:0,yaw:Math.PI/2,pitch:-.025,draw:1});
+  Object.assign(q,{zone:'park',x:6,y:-39.73,z:0,viewZ:0});
+  const input=emptyInput(0,0),inputs=new Map([[q.id,input]]);
+  assert.equal(target(w,p).id,q.id);
+  assert.ok(markerVisible(w,p,q));
+  for(const stance of ['crouch','crawl']) {
+    input.stance=stance;
+    for(let j=0;j<35;j++)tick(w,inputs);
+    assert.equal(target(w,p).id,null);
+    assert.ok(!markerVisible(w,p,q));
+    assert.ok(markerVisible({...w,mode:'coop'},p,q));
+    q.x=4;
+    assert.ok(markerVisible(w,p,q));
+    assert.equal(target(w,p).id,null,'Still occupies the old standing position');
+    p.pitch=stance==='crawl'?-.32:-.16;
+    assert.equal(target(w,p).id,q.id,'The exposed low player should still be reachable');
+    q.x=6;
+    assert.equal(target(w,p).id,null);
+    p.pitch=-.025;
   }
 });
 

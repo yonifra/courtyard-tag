@@ -36,6 +36,11 @@ export function ease(t) {
 }
 const {cos, sin, abs, hypot, min, max, sqrt, atan2} = Math;
 const radius = .315;
+const crawlReach=.55;
+// low moves continuously between the three stance depths, including on room clients.
+const stances={stand:0,crouch:1,crawl:2};
+const heightScale=low=>1-.29*ease(low)-.33*ease(low-1);
+export const bodyZ=(p,height)=>p.z+height*heightScale(p.low);
 const slots = [
   [10.54, -2.57, 1.25, .89], [14.73, 1.72, 1.41, .95], [-5.15, 1.85, 1.26, 1.64],
   [-12.1, -3.75, 1.71, 1.38], [-19.7, 2.4, 1.41, 2.41], [-24.2, -4.5, 1.17, 1.19],
@@ -152,7 +157,7 @@ function obstructed(level,x,y,z,r,up) {
 
 export function emptyInput(yaw=.98,pitch=-.057) {
   return {forward:0,right:0,yaw,pitch,run:false,jump:false,draw:false,focus:false,fire:false,tap:false,use:false,brake:false,
-    trap:false,toss:false,touch:false,select:0};
+    trap:false,toss:false,touch:false,select:0,stance:''};
 }
 
 export function validInput(data) {
@@ -160,6 +165,7 @@ export function validInput(data) {
     && ['forward','right','yaw','pitch'].every(k=>Number.isFinite(data[k]))
     && abs(data.forward)<=1 && abs(data.right)<=1 && abs(data.yaw)<1e5 && abs(data.pitch)<=1.31
     && Number.isInteger(data.select) && data.select>=0 && data.select<=BLASTER_SLOTS.length
+    && typeof data.stance==='string' && (!data.stance||Object.hasOwn(stances,data.stance))
     && ['run','jump','draw','focus','fire','tap','use','brake','trap','toss','touch'].every(k=>typeof data[k]==='boolean');
 }
 
@@ -171,7 +177,7 @@ export function drawProgress(p,input,dt,cooldown=p.cooldown) {
 }
 
 function position(zone,x,y,z,yaw,pitch) {
-  return {zone,x,y,z,viewZ:z,vx:0,vy:0,vz:0,grounded:true,yaw,pitch,heading:yaw,turn:0,car:-1,
+  return {zone,x,y,z,viewZ:z,vx:0,vy:0,vz:0,grounded:true,yaw,pitch,heading:yaw,turn:0,car:-1,stance:'stand',low:0,
     stride:0,stepX:0,stepY:0,speed:0,draw:0,focus:0,land:0,air:0,rush:0,onPad:false};
 }
 
@@ -202,27 +208,61 @@ function changeArea(world,p,input) {
   Object.assign(input,emptyInput(yaw,p.pitch));
 }
 
+function fitsStance(level,x,y,z,heading,stance,low=stances[stance]) {
+  const height=1.951*heightScale(min(stances[stance],low));
+  if(obstructed(level,x,y,z+.061,radius,height-.061))return false;
+  if(stance!=='crawl')return true;
+  // Reserve the full footprint while lowering so the pose cannot grow into a wall.
+  const dx=crawlReach*sin(heading),dy=crawlReach*cos(heading);
+  const [left,near,right,far]=level.bounds;
+  for(const sign of [-1,1]) {
+    const a=x+dx*sign,b=y+dy*sign;
+    if(a<left+radius||a>right-radius||b<near+radius||b>far-radius)return false;
+    if(obstructed(level,a,b,elevation(level,a,b)+.061,radius,height-.061))return false;
+  }
+  return true;
+}
+
+function changeStance(level,p,input,events) {
+  if(!p.grounded)return;
+  if(input.jump) {
+    if(!p.low && p.stance==='stand')return;
+    input.stance='stand';
+    input.jump=false;
+  }
+  if(!input.stance || input.stance===p.stance)return;
+  if(!fitsStance(level,p.x,p.y,p.z,p.heading,input.stance)) {
+    events.push({type:'notice',player:p.id,message:input.stance==='crawl'?'Make room to crawl':'Not enough headroom'});
+    return;
+  }
+  p.stance=input.stance;
+  p.rush=0;
+}
+
 function walkAxis(level,p,axis,amount) {
   if (abs(amount)<1e-7) return;
   const [left,near,right,far]=level.bounds;
   const x=clamp(p.x+(axis==='x'?amount:0),left+radius,right-radius);
   const y=clamp(p.y+(axis==='y'?amount:0),near+radius,far-radius);
   const h=elevation(level,x,y);
-  if (h>p.z+.219 || obstructed(level,x,y,max(h,p.z)+.061,radius,1.76)) return;
+  if (h>p.z+.219 || !fitsStance(level,x,y,max(h,p.z),p.heading,p.stance,p.low))return;
   p.x=x; p.y=y;
 }
 
 // One full left/right cycle, measured in metres rather than frames.
-export function gait(speed,side) {
+export function gait(speed,side,low=0) {
   const run=ease((speed-2.05)/3.45);
   // Gain speed by covering more ground between contacts, not by spinning the legs faster.
-  const length=1.19+.39*ease(speed/WALK_SPEED)+max(0,speed-WALK_SPEED)*.46;
-  const stance=(.774-.034*run)*(1-.52*side*side)/length;
+  const upright=1.19+.39*ease(speed/WALK_SPEED)+max(0,speed-WALK_SPEED)*.46;
+  const length=upright+(1.08-upright)*ease(low)-.19*ease(low-1);
+  const stance=(.774-.034*run-.18*ease(low))*(1-.52*side*side)/length;
   return {run,length,stance};
 }
 
 export function move(level,p,input,dt) {
   p.yaw=input.yaw; p.pitch=input.pitch;
+  const depth=stances[p.stance];
+  p.low+=clamp(depth-p.low,-4.5*dt,4.5*dt);
   p.draw=drawProgress(p,input,dt);
   p.focus=clamp(p.focus+(input.focus&&input.draw?1:-1)*dt*6,0,1);
   p.cooldown=max(0,p.cooldown-dt);
@@ -230,9 +270,10 @@ export function move(level,p,input,dt) {
     const x=p.x-pad.x,y=p.y-pad.y;
     return abs(x*pad.c+y*pad.s)<=pad.w && abs(y*pad.c-x*pad.s)<=pad.d;
   });
-  p.rush=onPad && !p.onPad && p.grounded ? RUSH_TIME : max(0,p.rush-dt);
+  p.rush=onPad && !p.onPad && p.grounded && !depth ? RUSH_TIME : max(0,p.rush-dt);
   if(!onPad||p.grounded)p.onPad=onPad;
-  const speed=input.focus?1.85:(input.run?RUN_SPEED:WALK_SPEED)*(1+.46*ease(p.rush/.46));
+  const speed=p.stance==='crawl'?.82:p.stance==='crouch'?1.42:
+    input.focus?1.85:(input.run?RUN_SPEED:WALK_SPEED)*(1+.46*ease(p.rush/.46));
   const magnitude=hypot(input.right,input.forward);
   const scale=speed/max(1,magnitude);
   const desiredX=(sin(p.yaw)*input.forward+cos(p.yaw)*input.right)*scale;
@@ -246,9 +287,10 @@ export function move(level,p,input,dt) {
   const dx=p.x-x0,dy=p.y-y0;
   p.vx=dx/dt;p.vy=dy/dt;
   const distance=hypot(dx,dy);
-  const desired=input.draw?p.yaw:magnitude>.05?atan2(desiredX,desiredY):p.heading;
+  const desired=input.draw||depth===2?p.yaw:magnitude>.05?atan2(desiredX,desiredY):p.heading;
   const delta=Math.atan2(sin(desired-p.heading),cos(desired-p.heading));
-  const swivel=clamp(delta*(1-Math.exp(-dt*(input.draw?22:15))),-dt*12,dt*12);
+  let swivel=clamp(delta*(1-Math.exp(-dt*(input.draw?22:15))),-dt*12,dt*12);
+  if(depth===2 && abs(swivel)>.0001 && !fitsStance(level,p.x,p.y,p.z,p.heading+swivel,p.stance,p.low))swivel=0;
   p.heading+=swivel;
   p.turn+=(clamp(swivel/dt,-5,5)-p.turn)*(1-Math.exp(-dt*12));
   // Filter the stride direction as well as speed so a wall contact doesn't flip a boot mid-step.
@@ -256,7 +298,7 @@ export function move(level,p,input,dt) {
   p.stepX+=(p.vx-p.stepX)*weight;
   p.stepY+=(p.vy-p.stepY)*weight;
   p.speed=hypot(p.stepX,p.stepY);
-  if(p.grounded)p.stride+=distance/gait(p.speed,0).length;
+  if(p.grounded)p.stride+=distance/gait(p.speed,0,p.low).length;
   const h=elevation(level,p.x,p.y);
   p.land=max(0,p.land-dt);
   if (input.jump && p.grounded) {p.vz=5.45;p.grounded=false;}
@@ -341,7 +383,7 @@ export function viewpoint(level,p) {
   const driving=p.car>=0;
   const side=driving?0:.61+.12*lift+.046*zoom;
   const range=driving?6.65+.049*p.speed:(p.zone==='sky'?3.49-.38*lift:4.35-.64*lift)-1.43*zoom;
-  const focus=[p.x,p.y,p.viewZ+(driving?1.65:1.8-.06*lift)];
+  const focus=[p.x,p.y,p.viewZ+(driving?1.65:(1.8-.06*lift)*heightScale(p.low))];
   const arm=[-dir[0]*range+c*side,-dir[1]*range-s*side,-dir[2]*range];
   const len=hypot(...arm);
   const dist=max(.12,trace(level,focus,arm.map(v=>v/len),len,.136,level.cars?.[p.car],null,driving)-.032);
@@ -363,6 +405,13 @@ function animateDrones(world) {
 function inSight(level,b,x,y,z,margin=.085,ignore=null) {
   const delta=[x-b.x,y-b.y,z-b.z],range=hypot(...delta);
   return range<.01 || trace(level,[b.x,b.y,b.z],delta.map(v=>v/range),range,margin,ignore)===range;
+}
+
+export function markerVisible(world,viewer,other) {
+  if(other.zone!==viewer.zone||other.id===viewer.id||other.respawnAt||other.away)return false;
+  if(world.mode!=='versus'||other.car>=0)return true;
+  const eye={x:viewer.x,y:viewer.y,z:bodyZ(viewer,1.75)};
+  return inSight(areaFor(world.level,viewer),eye,other.x,other.y,bodyZ(other,1.72),.035,world.cars[viewer.car]);
 }
 
 function openFlight(level,x,y,z) {
@@ -392,7 +441,7 @@ function planRivals(world,p,exposed) {
   const nearby=[];
   for(const b of awake) {
     const range=hypot(b.x-p.x,b.y-p.y);
-    if(exposed && range<24 && inSight(level,b,p.x,p.y,p.z+1.1)) {
+    if(exposed && range<24 && inSight(level,b,p.x,p.y,bodyZ(p,1.1))) {
       b.lastX=p.x;b.lastY=p.y;b.rememberUntil=time+2.3;
       nearby.push({b,range});
     }
@@ -493,9 +542,9 @@ function resolveCharge(world,events) {
   const {x,y,z}=charge;
   if(!inSight(level,b,x,y,z+.8))return;
   const hit=insideCharge(charge,p) && time>=p.shieldUntil &&
-    inSight(level,b,p.x,p.y,p.z+1.1);
+    inSight(level,b,p.x,p.y,bodyZ(p,1.1));
   events.push({type:'rival',zone:'park',from:[b.x,b.y,b.z],hit:hit?p.id:null,
-    end:hit?[p.x,p.y,p.z+1.1]:[x,y,z+.06]});
+    end:hit?[p.x,p.y,bodyZ(p,1.1)]:[x,y,z+.06]});
   if(hit) {
     p.shields--;
     world.done=p.shields===0;
@@ -513,7 +562,7 @@ function damage(world,p,q,amount,source,events) {
   const lost=min(q.health,amount);
   q.health-=lost;
   events.push({type:'damage',round:world.round,zone:q.zone,player:p.id,hit:q.id,
-    amount:lost,health:q.health,source,end:[q.x,q.y,q.z+1]});
+    amount:lost,health:q.health,source,end:[q.x,q.y,bodyZ(q,1)]});
   if(q.health)return;
   stopCar(world,q);
   q.car=-1;
@@ -559,7 +608,11 @@ function visitTargets(world,p,zone,consider) {
   if(world.mode==='versus') {
     for(const q of world.players) {
       if(q.car>=0||!opponent(world,p,q,zone))continue;
-      for(const h of [.39,1.02,1.59])consider('player',q.id,q.x,q.y,q.z+h,.35);
+      const prone=ease(q.low-1),dx=crawlReach*prone*sin(q.heading),dy=crawlReach*prone*cos(q.heading);
+      const r=.35-.095*prone;
+      consider('player',q.id,q.x-dx,q.y-dy,bodyZ(q,.39),r);
+      consider('player',q.id,q.x,q.y,bodyZ(q,1.02),r);
+      consider('player',q.id,q.x+dx,q.y+dy,bodyZ(q,1.59),r);
     }
   } else if(zone==='park') {
     for(const b of world.bots)if(!b.tagged)consider('bot',b.id,b.x,b.y,b.z,.43);
@@ -570,7 +623,7 @@ function visitTargets(world,p,zone,consider) {
 export function target(world,p,touch=false) {
   const level=areaFor(world.level,p);
   const {eye,dir}=viewpoint(level,p);
-  const contact={},origin={x:p.x,y:p.y,z:p.z+1.49};
+  const contact={},origin={x:p.x,y:p.y,z:bodyZ(p,1.49)};
   let distance=trace(level,eye,dir,BLASTERS[p.blaster].reach,.035,null,contact);
   let picked,nearby,bestOffset=Infinity;
   function consider(kind,id,x,y,z,radius) {
@@ -638,7 +691,7 @@ function blast(world,owner,center,source,radius,events) {
   }
   if(world.mode==='versus') {
     for(const q of world.players) {
-      if(q.car<0 && opponent(world,owner,q,zone) && reaches(q,q.z+1))
+      if(q.car<0 && opponent(world,owner,q,zone) && reaches(q,bodyZ(q,1)))
         damage(world,owner,q,MAX_HEALTH,source,events);
       if(world.done)break;
     }
@@ -789,7 +842,7 @@ function drive(world,p,input,dt,events) {
     const next={...car,yaw,c:cos(yaw),s:-sin(yaw),travel:car.travel+distance};
     next.x-=next.s*distance;next.y+=next.c*distance;
     const contacts=world.players.filter(q=>q.zone==='park' && !q.respawnAt && !q.away && q.car<0 &&
-      q.z<next.top && q.z+1.76>next.bottom && overlapsCircle(next,q.x,q.y,radius));
+      q.z<next.top && bodyZ(q,1.76)>next.bottom && overlapsCircle(next,q.x,q.y,radius));
     if(canDrive(world.level,car,next,dt) && contacts.every(q=>opponent(world,p,q))) {
       Object.assign(car,next);
       for(const q of contacts) {
@@ -834,7 +887,7 @@ function collect(world,p,events) {
   for(const item of world.level.items) {
     const {id,kind,zone,x,y,z}=item;
     if(zone!==p.zone || !available(world,item) || abs(p.z-z)>.55 || hypot(x-p.x,y-p.y)>1.04)continue;
-    if(!inSight(areaFor(world.level,p),{x,y,z:z+.72},p.x,p.y,p.z+.85))continue;
+    if(!inSight(areaFor(world.level,p),{x,y,z:z+.72},p.x,p.y,bodyZ(p,.85)))continue;
     let refill=false;
     if(kind==='health') {
       if(world.mode==='solo') {
@@ -864,7 +917,7 @@ function collect(world,p,events) {
 }
 
 function launchMissile(world,p,end) {
-  const origin=[p.x+.28*cos(p.yaw),p.y-.28*sin(p.yaw),p.z+1.55];
+  const origin=[p.x+.28*cos(p.yaw),p.y-.28*sin(p.yaw),bodyZ(p,1.55)];
   const delta=end.map((v,i)=>v-origin[i]);
   const length=hypot(...delta);
   const dir=length>.01?delta.map(v=>v/length):viewpoint(areaFor(world.level,p),p).dir;
@@ -913,7 +966,7 @@ function tossBoom(world,p) {
   const aim=target(world,p);
   const dx=aim.end[0]-p.x,dy=aim.end[1]-p.y,d=hypot(dx,dy);
   const reach=min(d,aim.id===null?clamp(9+9*p.pitch,2,15):15);
-  const x=p.x,y=p.y,z=p.z+1.51;
+  const x=p.x,y=p.y,z=bodyZ(p,1.51);
   p.hasBoom=false;
   if(world.mode==='versus')p.shieldUntil=0;
   world.booms.push({owner:p.id,zone:p.zone,x,y,z,start:world.time,burstAt:world.time+1.26,
@@ -976,7 +1029,7 @@ function triggerTraps(world,events) {
     if(world.mode==='versus') {
       const victim=world.players.find(q=>opponent(world,owner,q,trap.zone) && abs(q.z-trap.z)<.6 &&
         (q.car>=0?overlapsCircle(world.cars[q.car],trap.x,trap.y,TRAP_RADIUS):inside(q)) &&
-        inSight(area,center,q.x,q.y,q.z+.8,.05,world.cars[q.car]));
+        inSight(area,center,q.x,q.y,bodyZ(q,.8),.05,world.cars[q.car]));
       if(!victim)continue;
       damage(world,owner,victim,65,'trap',events);
     } else {
@@ -1048,7 +1101,9 @@ export function tick(world,inputs,dt=STEP) {
     if(input.use)interact(world,p,input,events);
     if(p.car>=0)drive(world,p,input,dt,events);
     else {
-      move(areaFor(world.level,p),p,input,dt);
+      const area=areaFor(world.level,p);
+      if(input.stance||input.jump)changeStance(area,p,input,events);
+      move(area,p,input,dt);
       if(input.toss && p.hasBoom && world.mode!=='explore')tossBoom(world,p);
       if(p.grounded && world.mode!=='explore') {
         if(input.trap && p.hasTrap)dropTrap(world,p,events);
@@ -1057,6 +1112,7 @@ export function tick(world,inputs,dt=STEP) {
       if(input.select && world.mode!=='explore')selectBlaster(p,input,events);
     }
     input.select=0;
+    input.stance='';
     input.jump=input.use=input.trap=input.toss=false;
     if(world.done)return events;
   }

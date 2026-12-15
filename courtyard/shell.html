@@ -96,6 +96,16 @@
     <div id="warning" role="status" hidden><svg id="direction" viewBox="0 0 20 20"><path fill="currentColor" stroke="none" d="M10 1 18 18 10 14 2 18Z"/></svg><strong id="alertText">Dodge!</strong><i id="countdown"></i></div>
     <div id="hit" hidden><svg viewBox="0 0 40 40"><path d="M4 4l9 9m14 14 9 9M36 4l-9 9M13 27l-9 9"/></svg></div>
     <canvas id="radar" width="260" height="260" aria-label="Radar. Blue crosshairs are rifles, olive triangles are bazookas, gold dots are bots, yellow bars are ammo, white cars are available, mint arrows are speed pads and diamonds are lifts."></canvas>
+    <div id="stances" role="group" aria-label="Movement stance">
+      <button id="crouch" aria-pressed="false" aria-label="Crouch" aria-keyshortcuts="X" title="Crouch / stand (X)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="15" cy="4" r="2.4"/><path d="m13 8-6 5 8 1 3 6h3m-14-7 2 5H4m8-9 4 2 4-2"/></svg>
+        <kbd>X</kbd><span>Crouch</span>
+      </button>
+      <button id="crawl" aria-pressed="false" aria-label="Crawl" aria-keyshortcuts="V" title="Crawl / stand (V)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="19" cy="9" r="2.4"/><path d="m15 11-7 2-4-3-2 6m6-3-3 4H2m12-5 2 5h6"/></svg>
+        <kbd>V</kbd><span>Crawl</span>
+      </button>
+    </div>
     <button id="use" hidden><svg><use id="useIcon" href="#lift"/></svg><span id="useLabel">Enter loft</span><kbd aria-hidden="true">Q</kbd></button>
     <div id="tip"></div>
     <button id="equip"><svg><use href="#pulse"/></svg><span><span id="equipLabel">Draw</span><small id="loadout" hidden></small></span><kbd>E</kbd></button>
@@ -153,6 +163,7 @@
         <summary>Keyboard and mouse</summary>
         <dl>
           <dt>Move · run · jump</dt><dd>WASD · Shift · Space</dd>
+          <dt>Crouch · crawl · stand</dt><dd>X · V · Space</dd>
           <dt>Look around</dt><dd>Mouse or arrows</dd>
           <dt>Draw or stow</dt><dd>E</dd>
           <dt>Select a slot</dt><dd>1–5</dd>
@@ -167,7 +178,7 @@
           <dt>Menu</dt><dd>P or Esc</dd>
         </dl>
       </details>
-      <p class="touchHint">Push farther to sprint. Tap the viewfinder to focus. Hold and drag the gold button to aim and pulse. In a car, steer with the pad and pull back to reverse.</p>
+      <p class="touchHint">Push farther to sprint. Tap Crouch or Crawl, then tap again to stand. Tap the viewfinder to focus. Hold and drag the gold button to aim and pulse. In a car, steer with the pad and pull back to reverse.</p>
       <p id="gearHint">Pickups fill your inventory without switching. Press 1–5 or tap a slot to select it. Yellow cases refill the selected slot. Blue crosshairs mark the Barrett M107A1 (Focus for 5×). Olive triangles mark the Bazooka. Green kits heal. Pink diamonds give a trap. Press G or tap Toss for ChasquiBoom.</p>
     </div>
     <div class="bottom">

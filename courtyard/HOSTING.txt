@@ -65,6 +65,12 @@ Tap the viewfinder to toggle focus. Tap the gold button for one pulse or
 hold and drag it to aim and repeat while moving. Release anywhere to stop.
 The arrow button jumps.
 
+Press X to crouch or V to crawl. Touch players can tap Crouch or Crawl.
+Use the same control again or press Jump to stand when there is room.
+Both stances slow you down and lower the camera. In Versus, cover that
+blocks a rival's view also hides your name and radar dot on foot.
+Co-op teammates still see each other's markers.
+
 Walk over gear to add it without changing your selection. Press 1-5 or
 tap a slot to switch: 1 Pulse, 2 Volt-16, 3 Nova, 4 Barrett, 5 Bazooka.
 The gold slot is selected. Each shows its own remaining supply. Duplicate
@@ -111,8 +117,8 @@ Press Q or tap Exit car to park and step out. Drive through bushes and
 over the grassy hill, low stones, curbs, paths and skate banks.
 Cars stop for Co-op teammates and shielded players. You can tag hovering
 bots on contact. In Versus, driving into an opponent on foot scores a
-KO, and hits on your car
-reduce your HP. Walls, trees, buses and other cars stay solid.
+KO, and hits on your car reduce your HP. Walls, trees, buses and other
+cars stay solid.
 Repeated hits damage parked cars and vehicles driven by opponents.
 At half health they smoke; at zero they explode and disappear. The
 burst can tag nearby opponents or bots, but not teammates. A replacement
