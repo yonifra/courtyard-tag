@@ -69,8 +69,8 @@ const sites={
   }
 };
 
-function orient([x,y,w,d,a,top,bottom]) {
-  return {x,y,w,d,c:cos(a),s:sin(a),top,bottom,span:hypot(w,d)};
+function orient([x,y,w,d,a,top,bottom,kind]) {
+  return {x,y,w,d,c:cos(a),s:sin(a),top,bottom,span:hypot(w,d),brush:kind==='brush'};
 }
 
 function polygon(points) {
@@ -96,8 +96,11 @@ export function levelFrom(data) {
     level.sides=polygon(data.lawn);
     level.plaza=polygon(data.plaza);
     level.mound=data.mound;
-    // Keep low obstacles solid for walkers and light rays, but support the chassis on top.
-    for(const block of level.blocks)block.rideable=block.bottom<=.1 && block.top<=1;
+    // Measure from local ground, but don't mistake a tall railing beside a landing for a step.
+    for(const block of level.blocks) {
+      const floor=elevation(level,block.x,block.y);
+      block.rideable=!block.brush && block.bottom<=floor+.1 && block.top<=floor+1 && block.top-block.bottom<=1.3;
+    }
     level.low=level.blocks.filter(o=>o.rideable);
     level.parking=data.cars;
     level.pigeons=data.pigeons.map(([x,y,z,angle],id)=>({id,x,y,z,yaw:Math.PI-angle}));
@@ -279,10 +282,10 @@ export function move(level,p,input,dt) {
 }
 
 // Distance to the first piece of solid scenery along a view or light ray.
-export function trace(level,o,d,length,margin=.035,ignore=null,contact=null) {
+export function trace(level,o,d,length,margin=.035,ignore=null,contact=null,throughBrush=false) {
   let limit=length;
   for (const b of level.blocks) {
-    if(b===ignore)continue;
+    if(b===ignore || (throughBrush && b.brush))continue;
     const x=o[0]-b.x,y=o[1]-b.y;
     if (abs(x)>b.span+margin+limit || abs(y)>b.span+margin+limit) continue;
     let enter=0,exit=limit;
@@ -339,7 +342,7 @@ export function viewpoint(level,p) {
   const focus=[p.x,p.y,p.viewZ+(driving?1.65:1.8-.06*lift)];
   const arm=[-dir[0]*range+c*side,-dir[1]*range-s*side,-dir[2]*range];
   const len=hypot(...arm);
-  const dist=max(.12,trace(level,focus,arm.map(v=>v/len),len,.136,level.cars?.[p.car])-.032);
+  const dist=max(.12,trace(level,focus,arm.map(v=>v/len),len,.136,level.cars?.[p.car],null,driving)-.032);
   const eye=focus.map((v,i)=>v+arm[i]*(dist/len));
   return {eye,dir,dist};
 }
@@ -677,7 +680,7 @@ export function alignCar(car) {
 
 function clearDoor(level,car,x,y,z) {
   const delta=[x-car.x,y-car.y,z-car.z],length=hypot(...delta);
-  return length>.01 && trace(level,[car.x,car.y,car.z+1],delta.map(v=>v/length),length,.08,car)===length;
+  return length>.01 && trace(level,[car.x,car.y,car.z+1],delta.map(v=>v/length),length,.08,car,null,true)===length;
 }
 
 export function carAt(world,p) {
@@ -740,14 +743,15 @@ function overlapsBox(a,b) {
 }
 
 function rideHeight(level,x,y) {
-  let h=elevation(level,x,y);
+  const floor=elevation(level,x,y);
+  let h=floor;
   // Round the edges of narrow contacts so a wheel doesn't pop on and off a single tread.
   for(const o of level.low) {
     const dx=x-o.x,dy=y-o.y;
     if(o.top<=h || abs(dx)>o.span+1.4 || abs(dy)>o.span+1.4)continue;
     const gap=o.d?hypot(max(0,abs(dx*o.c+dy*o.s)-o.w),max(0,abs(dy*o.c-dx*o.s)-o.d))
       :max(0,hypot(dx,dy)-o.w);
-    h=max(h,o.top*ease(1-gap/1.4));
+    h=max(h,floor+(o.top-floor)*ease(1-gap/1.4));
   }
   return h;
 }
@@ -766,7 +770,7 @@ function canDrive(level,car,next,dt) {
   const bank=clamp(atan2(fr+rr-fl-rl,2*(fx+rx)),-.35,.35);
   next.bank+=clamp(bank-car.bank,-dt*2,dt*2);
   alignCar(next);
-  return !level.blocks.some(o=>o!==car && !o.rideable && next.top>=o.bottom && next.bottom<=o.top && overlapsBox(next,o))
+  return !level.blocks.some(o=>o!==car && !o.brush && !o.rideable && next.top>=o.bottom && next.bottom<=o.top && overlapsBox(next,o))
     && !level.doors.some(([x,y])=>overlapsCircle(next,x,y,radius));
 }
 

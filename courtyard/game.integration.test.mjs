@@ -250,6 +250,34 @@ test('cars traverse pavement, hurdles, skate banks and park paths without an inv
   assert.ok(Math.hypot(guest.x-park.p.x,guest.y-park.p.y)>1.3,'Guest spawned inside a car');
 });
 
+// AC: Grass, small rocks and bushes should not bring a moving car to a dead stop.
+// Behavior: Cross a hillside seat and the garden hedge in both directions → keep rolling without a chassis jump.
+// @category: integration
+// @dependency: exported geometry, vehicle movement
+// @complexity: medium
+// ROI: 10
+test('cars ride over the lawn stones and through the west hedge without stalling',()=>{
+  for(const [x,y,yaw,frames] of [[6,-6.64,-Math.PI/2,116],[-55,-5,Math.PI/2,110]]) {
+    const {w,p,step,input}=streetDrive(x,y,yaw);
+    let rise=0;
+    for(let j=0;j<frames;j++) {
+      const z=p.z;
+      step();
+      if(x>0 || p.x< -44)rise=Math.max(rise,p.z-elevation(w.level,p.x,p.y));
+      assert.ok(Math.abs(p.z-z)<.11,'Abrupt change in height');
+      if(j>60)assert.ok(p.speed>10,`Stalled at ${p.x}, ${p.y}`);
+    }
+    assert.ok(Math.abs(p.x-x)>16);
+    if(x>0)assert.ok(rise>.21,'The car went through the stone instead of over it');
+    else {
+      assert.ok(rise<.15,'Soft foliage lifted the car off the ground');
+      input.forward=-1;
+      for(let j=0;j<285;j++)step();
+      assert.ok(p.x< -50 && w.cars[0].speed< -5);
+    }
+  }
+});
+
 // AC: A moving car can knock out an opposing player in Versus but cannot score twice.
 // Behavior: Drive through an opponent → check the shared KO and score → verify spawn protection and a winning impact.
 // @category: integration

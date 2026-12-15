@@ -303,9 +303,11 @@ def relief(paths,x,y,z,w,h,d,c):
         geo(pts,faces,c)
 
 
-def block(x,y,w,d,top,bottom=-.3,radius=False):
+def block(x,y,w,d,top,bottom=-.3,radius=False,*,brush=False):
     pos=world((x,y,0))
-    nav['blocks'].append([round(v,5) for v in [pos.x,pos.y,w*unit/2,0 if radius else d*unit/2,heading,top+pos.z,bottom+pos.z]])
+    entry=[round(v,5) for v in [pos.x,pos.y,w*unit/2,0 if radius else d*unit/2,heading,top+pos.z,bottom+pos.z]]
+    if brush:entry.append('brush')
+    nav['blocks'].append(entry)
 
 
 def ground_rect(x,y,w,d,z,slope=0):
@@ -416,16 +418,17 @@ def land():
             curb(poly,False)
         flat([(-.37,-11.73),(2.1,-11.7),(2.35,-10.55),(1.14,-9.34),(.42,-9.37),(-.15,-10.02)],
              .009,'BDBCB8','aggregate')
-        block(-33.16,1.13,.51,22,1.5)
-        block(-33.16,-14.56,.51,2.62,1.5)
-        block(-10.29,12.55,49.21,.31,1.64)
-        block(-1.53,-18.19,.19,12.42,1.7)
-        block(2.46,-18.1,.19,12.2,1.7)
-        block(14.87,18.51,.24,12.77,1.42)
-        block(21.3,12.89,.22,22.4,1.45)
-        block(23.9,-6.25,7.47,.11,1.18)
-        block(31.99,-6.25,4.19,.11,1.18)
-        block(27.22,-10.57,13.97,.13,1.18)
+        # Walking boundaries along planted verges, not structural walls.
+        block(-33.16,1.13,.51,22,1.5,brush=True)
+        block(-33.16,-14.56,.51,2.62,1.5,brush=True)
+        block(-10.29,12.55,49.21,.31,1.64,brush=True)
+        block(-1.53,-18.19,.19,12.42,1.7,brush=True)
+        block(2.46,-18.1,.19,12.2,1.7,brush=True)
+        block(14.87,18.51,.24,12.77,1.42,brush=True)
+        block(21.3,12.89,.22,22.4,1.45,brush=True)
+        block(23.9,-6.25,7.47,.11,1.18,brush=True)
+        block(31.99,-6.25,4.19,.11,1.18,brush=True)
+        block(27.22,-10.57,13.97,.13,1.18,brush=True)
     with part(greens,'Lawn / rising ground'):
         # A radial grid follows the exact bevelled kerb instead of intersecting the path.
         perimeter=[]
@@ -2247,7 +2250,7 @@ def hedge(a,b,h,w,z=0,solid=True):
     x,y=a
     length=math.dist(a,b)
     with frame((x,y,z),atan2(b[1]-y,b[0]-x)):
-        if solid:block(length/2,0,length,w,h*.72)
+        if solid:block(length/2,0,length,w,h*.72,brush=True)
         count=ceil(length/.325)
         for j in range(count):
             x=(j+.5)*length/count
