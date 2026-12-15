@@ -1,9 +1,13 @@
 node_modules/
 __pycache__/
 
-# Only the four runtime inputs are needed to build the game from a clone.
+# Track the runtime inputs, not the editable scenes, renders or packages.
 .build/*
 !.build/earl.glb
+!.build/victor.glb
+!.build/noa.glb
+!.build/rafi.glb
+!.build/portraits.png
 !.build/park.glb
 !.build/ground.json
 !.build/maps/
