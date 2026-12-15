@@ -456,6 +456,71 @@ test('the unzipped private host synchronizes four separate Chrome players', {tim
   } finally {await Promise.all(all.map(p=>p.finish()));}
 });
 
+// AC: Both new pickups work with the existing controls and are visible to other room members.
+// Behavior: Collect the rifle and launcher → scope and fire on touch → follow one shared missile to impact.
+// @category: e2e
+// @dependency: full-system
+// @complexity: high
+// ROI: 10
+test('room players share both specialist pickups, a scoped shot and a slow missile',{timeout:120000},async t=>{
+  const url=await startPackage(t);
+  const [a,b]=await Promise.all([participant(t,'optic',{touch:true}),participant(t,'launcher')]);
+  const both=condition=>Promise.all([a,b].map(p=>p.reached(()=>condition(p))));
+  try {
+    await a.open(url);
+    await a.button('Create room').tap();
+    await a.join('One');
+    await a.button('Enter park').waitFor();
+    const invite=await a.page.getByLabel('Private invitation').inputValue();
+    await a.button('Enter park').tap();
+    await b.open(invite);
+    await b.join('Two');
+    await both(p=>p.state?.players.length===2);
+    const left=a.page.keyboard,right=b.page.keyboard;
+    await b.turn(140,-50);
+    await left.down('a');
+    await left.down('w');
+    await right.down('w');
+    await b.reached(()=>b.state.players[1].x>10);
+    await right.up('w');
+    await a.reached(()=>a.state.players[0].y> -4.99);
+    await left.up('w');await left.up('a');
+    await both(p=>p.state.players.every(q=>q.speed<.1));
+    for(const p of [a,b])assert.deepEqual(p.state.players.map(q=>q.blaster),['sniper','bazooka']);
+    await a.page.getByText('Barrett M107A1',{exact:true}).waitFor();
+    await b.page.getByText('Bazooka',{exact:true}).waitFor();
+    await right.press('e');
+    await b.reached(()=>b.state.players[1].draw===1);
+    await b.snap('bazooka');
+    const scope=a.page.getByRole('img',{name:'5× scope'});
+    await a.button('Focus').tap();
+    await scope.waitFor();
+    await both(p=>p.state.players[0].focus===1);
+    await a.snap('scope');
+    await a.resize(390,844);
+    await a.button('Pulse').tap();
+    await both(p=>p.frames.some(e=>e.blaster==='sniper'&&e.player===a.id));
+    assert.ok(await scope.isVisible());
+    await a.snap('scope-phone');
+    await a.button('Focus').tap();
+    await both(p=>p.state.players[0].focus===0);
+    await scope.waitFor({state:'hidden'});
+    await a.resize(844,390);
+    await a.snap('rifle');
+    const ammo=b.state.players[1].ammo;
+    await right.press('f');
+    await both(p=>p.state.missiles?.length===1 && p.state.time-p.state.missiles[0].start>=.4 &&
+      p.state.players[1].ammo===ammo-1);
+    assert.equal(a.state.missiles[0].owner,b.id);
+    assert.equal(a.state.missiles[0].start,b.state.missiles[0].start);
+    await b.snap('missile');
+    await both(p=>p.state.missiles.length===0);
+    assert.ok([a,b].every(p=>p.state.players[1].ammo===ammo-1));
+    await Promise.all([a.leave(),b.leave()]);
+    for(const p of [a,b])assert.deepEqual(p.errors,[]);
+  } finally {await Promise.all([a.finish(),b.finish()]);}
+});
+
 // AC: Players can hold focus while firing and release the buttons in either order.
 // Behavior: Hold either mouse button → press the other → pulse without dropping focus or sticking on.
 // @category: e2e

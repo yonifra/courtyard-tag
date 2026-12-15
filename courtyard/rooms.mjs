@@ -63,6 +63,7 @@ export function gameServer({level,html,publicOrigin:site,hostCode}) {
     room.world.players=room.world.players.filter(p=>p.id!==id);
     room.world.traps=room.world.traps.filter(t=>t.owner!==id);
     room.world.booms=room.world.booms.filter(b=>b.owner!==id);
+    room.world.missiles=room.world.missiles.filter(m=>m.owner!==id);
     room.clients.delete(id);
     room.inputs.delete(id);
     if(!room.clients.size)room.emptySince=now;

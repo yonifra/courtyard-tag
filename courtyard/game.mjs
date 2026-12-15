@@ -2,7 +2,7 @@ import ground from './.build/ground.json';
 import {addPlayer, alignCar, areaFor, available, BLASTERS, CAPACITY, CAR_HP, carAt, carCondition, clamp, COLORS, createWorld, doorAt,
   drawProgress, ease, emptyInput, insideCharge, ITEM_COLORS, levelFrom, MAX_HEALTH, PROTOCOL, REJOIN_GRACE_MS,
   restart, RUN_SPEED, RUSH_TIME, SHIELDS, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
-import {makeView} from './view.mjs';
+import {makeView,scopeProgress} from './view.mjs';
 import {createMusic} from './music.mjs';
 
 const $=id=>document.getElementById(id);
@@ -101,17 +101,19 @@ function flutter() {
   source.start(now);
 }
 
-function boomSound() {
+function boomSound(kind='blast',volume=1) {
   if(!sound||audio?.state!=='running')return;
-  chirp(156,39,.51,.095);
-  const buf=audio.createBuffer(1,Math.floor(audio.sampleRate*.69),audio.sampleRate);
+  const snap=kind==='sniper',launch=kind==='bazooka';
+  const length=snap?.34:launch?.51:.69;
+  chirp(snap?230:156,39,length*.74,.095*volume);
+  const buf=audio.createBuffer(1,Math.floor(audio.sampleRate*length),audio.sampleRate);
   const channel=buf.getChannelData(0);
-  for(let j=0;j<channel.length;j++)channel[j]=(Math.random()-.5)*.49*Math.exp(-7*j/channel.length);
+  for(let j=0;j<channel.length;j++)channel[j]=(Math.random()-.5)*.49*volume*Math.exp(-(launch?4:7)*j/channel.length);
   const wave=audio.createBufferSource(),filter=audio.createBiquadFilter();
   wave.buffer=buf;
   filter.type='lowpass';
-  filter.frequency.setValueAtTime(2250,audio.currentTime);
-  filter.frequency.exponentialRampToValueAtTime(120,audio.currentTime+.43);
+  filter.frequency.setValueAtTime(snap?4800:launch?930:2250,audio.currentTime);
+  filter.frequency.exponentialRampToValueAtTime(launch?2450:120,audio.currentTime+length*.62);
   wave.connect(filter).connect(audio.destination);
   wave.start();
 }
@@ -400,13 +402,15 @@ function applyState(msg,joining) {
         }
         return {...p};
       }
-      for (const k of ['name','tags','slot','grounded','shieldUntil','travelUntil','away','rush','health','blaster','ammo','hasTrap','hasBoom'])prior[k]=p[k];
+      for (const k of ['name','tags','slot','grounded','shieldUntil','travelUntil','away','rush','health',
+        'blaster','ammo','hasTrap','hasBoom','cooldown','slowCycle'])prior[k]=p[k];
       return prior;
     });
     for (const b of msg.bots)world.bots[b.id].tagged=b.tagged;
     world.flights=msg.flights;
     world.itemTimes=msg.itemTimes;
     world.traps=msg.traps;
+    world.missiles=msg.missiles;
     world.booms=msg.booms.map(b=>world.booms.find(o=>o.owner===b.owner&&o.start===b.start)??{...b});
     world.done=msg.done;world.host=msg.host;world.winner=msg.winner;
   }
@@ -526,7 +530,7 @@ function gameEvent(e) {
     if(e.zone!==me().zone)return;
     view.blast(e);
     boomSound();
-    if(e.player===id)toast(e.source==='boom'?'ChasquiBoom!':'Car destroyed');
+    if(e.player===id && e.source!=='missile')toast(e.source==='boom'?'ChasquiBoom!':'Car destroyed');
     return;
   }
   if(e.type==='pickup') {
@@ -536,6 +540,8 @@ function gameEvent(e) {
     else if(e.kind==='ammo')toast('Ammo refilled');
     else if(e.kind==='boom')toast(touch.matches?'ChasquiBoom · Tap Toss':'ChasquiBoom · G to throw');
     else if(e.kind==='trap')toast(touch.matches?'Flux ready · Tap Trap':'Flux ready · T to drop');
+    else if(e.kind==='sniper')toast(`${BLASTERS.sniper.name} · ${touch.matches?'Tap Focus':'Hold Z or right-click'} for ${BLASTERS.sniper.zoom}×`);
+    else if(e.kind==='bazooka')toast(`Bazooka · ${BLASTERS.bazooka.capacity} missiles`);
     else toast(e.kind==='volt'?'Volt-16 · Rapid pulses':'Nova · Heavy pulses');
   } else if(e.type==='botTag'||e.type==='damage')damageFeedback(e);
   else if(e.type==='pulse')pulse(e);
@@ -547,8 +553,11 @@ function pulse(e) {
   if(!p)return;
   p.draw=1;
   view.pulse(e,p);
-  const pitch=e.blaster==='volt'?1210:e.blaster==='nova'?405:860;
-  chirp(pitch,pitch*.2,e.blaster==='nova'?.21:.128,p.id===id?.055:.016);
+  if(e.blaster==='sniper'||e.blaster==='bazooka')boomSound(e.blaster,p.id===id?.81:.25);
+  else {
+    const pitch=e.blaster==='volt'?1210:e.blaster==='nova'?405:860;
+    chirp(pitch,pitch*.2,e.blaster==='nova'?.21:.128,p.id===id?.055:.016);
+  }
   if(e.hit!==null){
     if(e.kind==='bird') {
       world.flights[e.hit]=e.time;
@@ -573,7 +582,8 @@ function damageFeedback(e) {
     return;
   }
   if(!to)return;
-  const source=e.source==='car'||e.source==='wreck'?'Car KO':e.source==='trap'?'Flux KO':e.source==='boom'?'ChasquiBoom KO':'KO';
+  const source={car:'Car KO',wreck:'Car KO',trap:'Flux KO',boom:'ChasquiBoom KO',
+    missile:'Bazooka KO',sniper:'Barrett KO'}[e.source]??'KO';
   if(e.hit===id) {
     damageUntil=performance.now()+280;
     chirp(215,72,.235,.07);
@@ -720,6 +730,7 @@ function look(x,y,amount) {
     }
     return;
   }
+  if(input.focus && me().blaster==='sniper')amount*=.39;
   input.yaw+=x*amount;
   input.pitch=clamp(input.pitch-y*amount,-1.12,1.09);
 }
@@ -931,6 +942,13 @@ function drawRadar(p) {
     } else if(item.kind==='boom') {
       dot(x,y,5,ITEM_COLORS.boom);
       dot(x,y,2.4,'#ef6737');
+    } else if(item.kind==='sniper') {
+      dot(x,y,6,ITEM_COLORS.sniper);dot(x,y,3.6,'#142525');
+      radar.fillStyle=ITEM_COLORS.sniper;
+      radar.fillRect(x-1,y-8,2,16);radar.fillRect(x-8,y-1,16,2);
+    } else if(item.kind==='bazooka') {
+      radar.beginPath();radar.moveTo(x,y-7);radar.lineTo(x+6,y+6);
+      radar.lineTo(x,y+3);radar.lineTo(x-6,y+6);radar.closePath();radar.fill();
     } else {
       radar.save();radar.translate(x,y);radar.rotate(Math.PI/4);radar.fillRect(-3,-3,6,6);radar.restore();
     }
@@ -983,6 +1001,8 @@ function hud(now) {
   show('health',versus);
   show('ammo',mode!=='explore'&&!driving&&!p.respawnAt);
   const capacity=BLASTERS[p.blaster].capacity;
+  show('cycle',p.slowCycle && p.cooldown>0 && p.ammo>0);
+  if(!$('cycle').hidden)$('cycle').style.transform=`scaleX(${clamp(1-p.cooldown/p.slowCycle,0,1)})`;
   if($('ammo').getAttribute('aria-valuenow')!==String(p.ammo) || $('ammo').getAttribute('aria-valuemax')!==String(capacity)) {
     $('ammo').setAttribute('aria-valuenow',p.ammo);
     $('ammo').setAttribute('aria-valuemax',capacity);
@@ -1027,6 +1047,7 @@ function hud(now) {
   }
   show('radar',mode!=='explore'||sky||driving);
   text('equipLabel',input.draw?'Stow':'Draw');
+  $('equip').classList.toggle('longName',p.blaster==='sniper');
   show('trap',p.hasTrap&&!driving);
   show('toss',p.hasBoom&&!driving);
   show('loadout',p.blaster!=='pulse');
@@ -1036,16 +1057,20 @@ function hud(now) {
   }
   if($('focus').getAttribute('aria-pressed')!==String(input.focus))$('focus').setAttribute('aria-pressed',String(input.focus));
   const reticle=!driving && !p.respawnAt && mode!=='explore' && (p.hasBoom||touch.matches||input.draw||p.draw>.3);
-  show('cross',reticle);
+  const optic=active()?scopeProgress(p):0,scoped=optic>.01;
+  show('optic',scoped);
+  if(scoped)$('optic').style.opacity=String(optic);
+  show('cross',reticle&&optic<.25);
   if(reticle) {
     const hit=target(world,p,input.touch||touch.matches);
+    if(scoped)$('optic').classList.toggle('locked',hit.id!==null);
     $('cross').classList.toggle('ready',!input.draw);
     $('cross').classList.toggle('locked',hit.id!==null);
     $('cross').classList.toggle('bird',hit.kind==='bird');
   }
   show('hit',now<hitUntil);
   const waiting=versus&&world.players.length<2;
-  show('tip',!p.respawnAt && (touch.matches?now>=noticeUntil && (waiting||now<tipUntil&&!p.rush)&&
+  show('tip',!p.respawnAt && !scoped && (touch.matches?now>=noticeUntil && (waiting||now<tipUntil&&!p.rush)&&
     (mode!=='online'||innerWidth>innerHeight):now<tipUntil||waiting||sky&&!versus));
   text('tip',driving?(touch.matches?'Steer with the pad. Pull back to reverse.':'W / S  Drive   ·   A / D  Steer   ·   Space  Brake'):
     world.charge?'Move out of the ring or tag the charging bot':

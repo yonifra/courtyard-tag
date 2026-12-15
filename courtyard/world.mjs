@@ -1,5 +1,5 @@
 // Coordinates are shared with Blender: x/y on the ground, z above it. Angles in radians.
-export const PROTOCOL = 6;
+export const PROTOCOL = 7;
 export const CAPACITY = 4;
 export const REJOIN_GRACE_MS = 20000;
 export const STEP = 1 / 60;
@@ -15,9 +15,14 @@ const QUICK_DRAW = .082;
 export const BLASTERS = {
   pulse:{name:'Pulse',interval:.16,damage:25,reach:45,capacity:24},
   volt:{name:'Volt-16',interval:.095,damage:20,reach:58,capacity:36,color:'#48d5ff'},
-  nova:{name:'Nova',interval:.37,damage:55,reach:36,capacity:12,color:'#ff983e'}
+  nova:{name:'Nova',interval:.37,damage:55,reach:36,capacity:12,color:'#ff983e'},
+  sniper:{name:'Barrett M107A1',interval:1.65,damage:MAX_HEALTH,reach:175,capacity:5,color:'#bcd8fa',zoom:5},
+  bazooka:{name:'Bazooka',interval:1.9,damage:CAR_HP,reach:88,capacity:3,color:'#c1d789',speed:17,burst:4.6}
 };
-export const ITEM_COLORS={volt:BLASTERS.volt.color,nova:BLASTERS.nova.color,health:'#5bffbc',trap:'#ff6597',ammo:'#ffe253',boom:'#fffdf2'};
+export const ITEM_COLORS={
+  volt:BLASTERS.volt.color,nova:BLASTERS.nova.color,sniper:BLASTERS.sniper.color,bazooka:BLASTERS.bazooka.color,
+  health:'#5bffbc',trap:'#ff6597',ammo:'#ffe253',boom:'#fffdf2'
+};
 export const TRAP_RADIUS=1.35;
 export const BOOM_RADIUS=3.2;
 export const BIRD_FLIGHT = 4.8;
@@ -43,6 +48,8 @@ const sites={
   park:{
     volt:[[.7,-24],[12,-4],[-17,6],[53,23],[-41,-39]],
     nova:[[-8,-9],[25,16],[32,-12],[-54,7],[15,39]],
+    sniper:[[7.05,-4.55],[-10,7],[39,-13],[-52,24],[44,-42]],
+    bazooka:[[10.4,-9.5],[21.3,6.7],[-37,6],[-24,-36],[30,37]],
     health:[[0,1],[18,0],[-29,0],[14,-41],[53,-8],[-24,39]],
     trap:[[2.2,-13.3],[-38,-15],[-15,-40],[-54,-20],[-46,39]],
     ammo:[[6,-12],[1.8,-17],[16,-8.4],[23,11.8],[-5,5],[-50,-14],[-51,15],[7,38],[-35,-40],[0,-41.9],[29,-42],[54,15]],
@@ -51,6 +58,8 @@ const sites={
   sky:{
     volt:[[-9.28,11.96],[-1.72,-11.96],[-13,0]],
     nova:[[12.72,11.96],[-12.72,-11.96],[13,0]],
+    sniper:[[-11.95,13.86],[11.95,-13.86],[7.8,9.25],[-7.8,-9.25]],
+    bazooka:[[11,13.86],[-11,-13.86],[-14.7,4.6],[14.7,-4.6]],
     health:[[0,9.35],[0,-9.35],[0,0]],
     trap:[[-10.05,15.64],[10.05,-15.64],[8,0],[-8,0]],
     ammo:[[-7.35,13.8],[7.35,-13.8],[9,13],[-9,-13],[2.55,9.2],[-2.55,-9.2],[0,5.1],[0,-5.1]],
@@ -156,7 +165,7 @@ export function drawProgress(p,input,dt,cooldown=p.cooldown) {
 
 function position(zone,x,y,z,yaw,pitch) {
   return {zone,x,y,z,viewZ:z,vx:0,vy:0,vz:0,grounded:true,yaw,pitch,heading:yaw,turn:0,car:-1,
-    stride:0,stepX:0,stepY:0,speed:0,draw:0,focus:0,cooldown:0,land:0,air:0,rush:0,onPad:false};
+    stride:0,stepX:0,stepY:0,speed:0,draw:0,focus:0,land:0,air:0,rush:0,onPad:false};
 }
 
 function player(world,id,name,slot) {
@@ -165,7 +174,7 @@ function player(world,id,name,slot) {
   const [x,y,angle]=area.starts[slot];
   const {yaw,pitch}=emptyInput(angle,versus?-.022:undefined);
   return {id,name,slot,...position(versus?'sky':'park',x,y,elevation(area,x,y),yaw,pitch),
-    tags:0,shieldUntil:0,travelUntil:0,blaster:'pulse',ammo:BLASTERS.pulse.capacity,
+    tags:0,shieldUntil:0,travelUntil:0,cooldown:0,slowCycle:0,blaster:'pulse',ammo:BLASTERS.pulse.capacity,
     hasTrap:false,hasBoom:false,...(versus?{health:MAX_HEALTH,respawnAt:0}:{})};
 }
 
@@ -503,7 +512,7 @@ function damage(world,p,q,amount,source,events) {
   q.car=-1;
   q.respawnAt=world.time+2.5;
   q.blaster='pulse';q.ammo=0;q.hasTrap=q.hasBoom=false;
-  q.draw=q.focus=q.speed=q.rush=0;
+  q.draw=q.focus=q.speed=q.rush=q.cooldown=q.slowCycle=0;
   if(++p.tags===VERSUS_GOAL) {
     world.done=true;
     world.winner={id:p.id,name:p.name,slot:p.slot};
@@ -539,6 +548,18 @@ function freeSpawn(world,p) {
   return spawn;
 }
 
+function visitTargets(world,p,zone,consider) {
+  if(world.mode==='versus') {
+    for(const q of world.players) {
+      if(q.car>=0||!opponent(world,p,q,zone))continue;
+      for(const h of [.39,1.02,1.59])consider('player',q.id,q.x,q.y,q.z+h,.35);
+    }
+  } else if(zone==='park') {
+    for(const b of world.bots)if(!b.tagged)consider('bot',b.id,b.x,b.y,b.z,.43);
+    for(const b of world.level.pigeons)if(!flying(world,b.id))consider('bird',b.id,b.x,b.y,b.z+.158,.196);
+  }
+}
+
 export function target(world,p,touch=false) {
   const level=areaFor(world.level,p);
   const {eye,dir}=viewpoint(level,p);
@@ -564,15 +585,7 @@ export function target(world,p,touch=false) {
       nearby={kind,id,end:[x,y,z]};
     }
   }
-  if(world.mode==='versus') {
-    for (const q of world.players) {
-      if(q.car>=0||!opponent(world,p,q))continue;
-      for(const h of [.39,1.02,1.59])consider('player',q.id,q.x,q.y,q.z+h,.35);
-    }
-  } else if (p.zone==='park') {
-    for(const b of world.bots)if(!b.tagged)consider('bot',b.id,b.x,b.y,b.z,.43);
-    for(const b of level.pigeons)if(!flying(world,b.id))consider('bird',b.id,b.x,b.y,b.z+.158,.196);
-  }
+  visitTargets(world,p,p.zone,consider);
   if(picked)return picked;
   const end=eye.map((v,i)=>v+dir[i]*distance);
   const index=p.zone==='park'?world.cars.indexOf(contact.block):-1;
@@ -628,10 +641,11 @@ function blast(world,owner,center,source,radius,events) {
       if(world.done)break;
     }
   }
-  if(source==='boom' && zone==='park' && !world.done) {
+  if((source==='boom'||source==='missile') && zone==='park' && !world.done) {
+    const amount=source==='missile'?BLASTERS.bazooka.damage:80;
     for(const [id,car] of world.cars.entries()) {
       if(!car.hp || !overlapsCircle(car,x,y,radius) || abs(z-car.z)>radius)continue;
-      if(inSight(area,center,car.x,car.y,car.z+.75,.04,car))hitCar(world,owner,id,80,events);
+      if(inSight(area,center,car.x,car.y,car.z+.75,.04,car))hitCar(world,owner,id,amount,events);
       if(world.done)break;
     }
   }
@@ -756,6 +770,7 @@ function canDrive(level,car,next,dt) {
 
 function drive(world,p,input,dt,events) {
   const car=world.cars[p.car];
+  p.cooldown=max(0,p.cooldown-dt);
   const goal=input.brake?0:input.forward*(input.forward<0?6:16);
   const rate=input.brake?28:!goal?6.8:goal*car.speed<0?18:10.5;
   car.speed+=clamp(goal-car.speed,-rate*dt,rate*dt);
@@ -818,6 +833,52 @@ function collect(world,p,events) {
     }
     world.itemTimes[id]=world.time+12;
     events.push({type:'pickup',round:world.round,player:p.id,kind});
+  }
+}
+
+function launchMissile(world,p,end) {
+  const origin=[p.x+.28*cos(p.yaw),p.y-.28*sin(p.yaw),p.z+1.55];
+  const delta=end.map((v,i)=>v-origin[i]);
+  const length=hypot(...delta);
+  const dir=length>.01?delta.map(v=>v/length):viewpoint(areaFor(world.level,p),p).dir;
+  world.missiles.push({owner:p.id,zone:p.zone,origin,dir,start:world.time});
+}
+
+// The snapshot contains a fixed flight path, never a chosen victim. Only the simulation resolves contact.
+export function missilePoint(m,time) {
+  const {speed,reach}=BLASTERS.bazooka;
+  const distance=clamp((time-m.start)*speed,0,reach);
+  return m.origin.map((v,i)=>v+m.dir[i]*distance);
+}
+
+function moveMissiles(world,events,dt) {
+  const {speed,reach,burst}=BLASTERS.bazooka;
+  for(let j=world.missiles.length-1;j>=0;j--) {
+    const m=world.missiles[j],area=areaFor(world.level,m);
+    const owner=world.players.find(q=>q.id===m.owner);
+    if(!owner){world.missiles.splice(j,1);continue;}
+    const start=missilePoint(m,world.time-dt);
+    const remaining=reach-(world.time-dt-m.start)*speed;
+    const step=min(remaining,speed*dt);
+    let distance=trace(area,start,m.dir,step,.12),bird=null;
+    visitTargets(world,owner,m.zone,(kind,id,x,y,z,r)=>{
+      const dx=x-start[0],dy=y-start[1],dz=z-start[2];
+      const along=dx*m.dir[0]+dy*m.dir[1]+dz*m.dir[2];
+      const gap=(r+.1)**2-(dx*dx+dy*dy+dz*dz-along*along);
+      if(gap<0)return;
+      const half=sqrt(gap);
+      if(along+half<0||along-half>=distance)return;
+      distance=max(0,along-half);
+      bird=kind==='bird'?id:null;
+    });
+    const [x,y,z]=start.map((v,i)=>v+m.dir[i]*distance);
+    const [left,near,right,far]=area.bounds;
+    const floor=elevation(area,x,y)+.12;
+    if(distance===step && step<remaining && x>left && x<right && y>near && y<far && z>floor)continue;
+    world.missiles.splice(j,1);
+    if(bird!==null)world.flights[bird]=world.time;
+    blast(world,owner,{zone:m.zone,x,y,z:max(floor,z)},'missile',burst,events);
+    if(world.done)break;
   }
 }
 
@@ -906,7 +967,8 @@ export function createWorld(level,mode='coop') {
   const cars=level.parking.map(parkedCar);
   // Never append moving obstacles to the level shared by all rooms.
   const map={...level,cars,blocks:level.blocks.concat(cars)};
-  return {level:map,mode,cars,players:[],bots:[],flights:[],itemTimes:[],traps:[],booms:[],time:0,round:0,done:false,winner:null};
+  return {level:map,mode,cars,players:[],bots:[],flights:[],itemTimes:[],traps:[],booms:[],missiles:[],
+    time:0,round:0,done:false,winner:null};
 }
 
 export function addPlayer(world,id,name) {
@@ -930,6 +992,7 @@ export function restart(world) {
   world.itemTimes=world.level.items.map(()=>0);
   world.traps=[];
   world.booms=[];
+  world.missiles=[];
   world.time=0; world.done=false; world.winner=null;world.round++;
   for (const p of world.players) Object.assign(p,player(world,p.id,p.name,p.slot));
   animateDrones(world);
@@ -971,19 +1034,28 @@ export function tick(world,inputs,dt=STEP) {
   if(world.mode==='solo')moveRivals(world,dt);
   if(world.traps.length)triggerTraps(world,events);
   if(world.booms.length&&!world.done)moveBooms(world,events,dt);
+  if(world.missiles.length&&!world.done)moveMissiles(world,events,dt);
   if(world.done)return events;
   for (const p of world.players) {
     const input=inputs.get(p.id);
     if (!input||p.away||p.respawnAt||p.car>=0||world.mode==='explore')continue;
-    if(!p.ammo){input.tap=false;continue;}
+    if(!p.ammo || (p.cooldown>0 && p.slowCycle)){input.tap=false;continue;}
     if (!input.draw) input.tap=false;
     if (p.draw<1 || p.cooldown>0 || !(input.tap||input.fire))continue;
     input.tap=false;
     const blaster=BLASTERS[p.blaster];
     p.ammo--;
     p.cooldown=blaster.interval;
+    // Recovery belongs to the last shot, even if the player walks over different gear.
+    p.slowCycle=blaster.interval>=1?blaster.interval:0;
     if(world.mode==='versus')p.shieldUntil=0;
     const hit=target(world,p,input.touch);
+    if(p.blaster==='bazooka') {
+      launchMissile(world,p,hit.end);
+      events.push({type:'pulse',round:world.round,player:p.id,zone:p.zone,kind:'missile',
+        hit:null,time:world.time,blaster:p.blaster});
+      continue;
+    }
     events.push({type:'pulse',round:world.round,player:p.id,zone:p.zone,kind:hit.kind,
       hit:hit.id,end:hit.end,time:world.time,blaster:p.blaster});
     if (hit.kind==='bird') {
@@ -992,7 +1064,7 @@ export function tick(world,inputs,dt=STEP) {
       hitCar(world,p,hit.id,blaster.damage,events);
     } else if (hit.kind==='player') {
       const other=world.players.find(q=>q.id===hit.id);
-      damage(world,p,other,blaster.damage,'pulse',events);
+      damage(world,p,other,blaster.damage,p.blaster==='sniper'?'sniper':'pulse',events);
     } else if (hit.kind==='bot') {
       tagBot(world,p,world.bots[hit.id],'pulse',events);
     }
@@ -1003,8 +1075,9 @@ export function tick(world,inputs,dt=STEP) {
   return events;
 }
 
-export function snapshot({players,cars,bots,flights,itemTimes,traps,booms,time,done,round,mode,winner}) {
+export function snapshot({players,cars,bots,flights,itemTimes,traps,booms,missiles,time,done,round,mode,winner}) {
   const poses=cars.map(({x,y,z,yaw,tilt,bank,speed,steer,travel,hp,returnAt})=>({x,y,z,yaw,tilt,bank,speed,steer,travel,hp,returnAt}));
   const bags=booms.map(({owner,zone,x,y,z,start,burstAt,landed})=>({owner,zone,x,y,z,start,burstAt,landed}));
-  return {type:'state',players,cars:poses,bots,flights,itemTimes,traps,booms:bags,time,done,round,mode,winner,host:players[0]?.id};
+  return {type:'state',players,cars:poses,bots,flights,itemTimes,traps,booms:bags,missiles,
+    time,done,round,mode,winner,host:players[0]?.id};
 }

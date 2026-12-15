@@ -399,6 +399,118 @@ test('blaster pickups are exclusive, respawn and give distinct results in Versus
   assert.ok(hits[0].count>hits[1].count && hits[0].damage<hits[1].damage);
 });
 
+// AC: A slow scoped pickup can knock out an exposed opponent across the street circuit.
+// Behavior: Collect it in a loft → focus at long range → respect cover, immunity and the full recovery period.
+// @category: core-functionality
+// @dependency: shared simulation, camera, exported geometry
+// @complexity: medium
+// ROI: 10
+test('the scoped rifle reaches across the park and never queues a released tap during recovery',()=>{
+  const w=createWorld(level,'versus'),p=addPlayer(w,'a','A'),q=addPlayer(w,'b','B');
+  const i=emptyInput(Math.PI/2,-.006),inputs=new Map([[p.id,i]]);
+  const step=()=>tick(w,inputs);
+  standOnItem(w,p,'sniper','sky');
+  step();
+  assert.equal(p.blaster,'sniper');
+  Object.assign(p,{zone:'park',x:-42,y:39.2,z:0,viewZ:0});
+  Object.assign(q,{zone:'park',x:42,y:38.46,z:0,viewZ:0});
+  i.draw=i.focus=true;
+  for(let k=0;k<20;k++)step();
+  assert.equal(target(w,{...p,blaster:'pulse'}).id,null);
+  const wall=levelFrom({...ground,blocks:[[0,39,.2,3,0,4,-1]]});
+  assert.equal(target({...w,level:wall},p).id,null);
+  q.shieldUntil=w.time+.05;
+  assert.equal(target(w,p).id,null);
+  for(let k=0;k<4;k++)step();
+  const full=p.ammo;
+  i.tap=true;
+  assert.ok(step().some(e=>e.type==='damage'&&e.hit===q.id));
+  assert.equal(q.health,0);
+  assert.equal(p.tags,1);
+  assert.equal(p.focus,1);
+  assert.ok(p.cooldown>1);
+  i.tap=true;
+  for(let k=0;k<3/STEP;k++)assert.ok(!step().some(e=>e.type==='pulse'));
+  assert.equal(p.ammo,full-1);
+  i.fire=true;
+  const shots=[];
+  for(let k=0;k<4/STEP;k++)shots.push(...step().filter(e=>e.type==='pulse'));
+  assert.ok(shots.length>=2 && shots.length<=3);
+  assert.ok(shots[1].time-shots[0].time>1);
+});
+
+// AC: Bazooka missiles travel slowly and can be dodged after launch.
+// Behavior: Fire at a group → see the moving missile before any damage → resolve one blast at the first collision.
+// @category: core-functionality
+// @dependency: shared simulation, room snapshots
+// @complexity: high
+// ROI: 10
+test('a bazooka missile has travel time, can miss a moving rival and cannot blast through walls',()=>{
+  for(const scenario of ['impact','dodge','wall','restart']) {
+    const map=levelFrom({...ground,blocks:scenario==='wall'?[[0,39,.1,4,0,5,-1]]:[],cars:[]});
+    const w=createWorld(map,'versus'),p=addPlayer(w,'p','P'),q=addPlayer(w,'q','Q'),r=addPlayer(w,'r','R');
+    const i=emptyInput(Math.PI/2,-.025),inputs=new Map([[p.id,i]]);
+    const step=()=>tick(w,inputs);
+    standOnItem(w,p,'bazooka');
+    step();
+    Object.assign(p,{x:-20,y:39.2,z:0,viewZ:0});
+    Object.assign(q,{zone:'park',x:1.1,y:38.47,z:0,viewZ:0});
+    Object.assign(r,{zone:'park',x:1.4,y:41.2,z:0,viewZ:0});
+    const full=p.ammo;
+    i.draw=i.tap=true;
+    const events=[];
+    for(let k=0;k<30;k++)events.push(...step());
+    const flight=snapshot(w).missiles;
+    assert.equal(flight.length,1);
+    assert.equal(flight[0].owner,p.id);
+    assert.ok(q.health===100 && r.health===100 && !p.tags && p.ammo===full-1);
+    assert.ok(p.cooldown>1);
+    assert.ok(!events.some(e=>e.type==='blast'||e.type==='damage'));
+    if(scenario==='restart'){
+      restart(w);
+      assert.deepEqual(snapshot(w).missiles,[]);
+      continue;
+    }
+    if(scenario==='dodge') {
+      q.y=46;r.y=32;
+    }
+    i.yaw=0;
+    for(let k=0;k<7/STEP;k++)events.push(...step());
+    const impacts=events.filter(e=>e.type==='blast'&&e.source==='missile');
+    assert.equal(impacts.length,1);
+    assert.equal(snapshot(w).missiles.length,0);
+    assert.equal(p.health,100);
+    assert.equal(p.tags,scenario==='impact'?2:0);
+    if(scenario==='wall')assert.ok(impacts[0].end[0]<0);
+    if(scenario==='dodge')assert.ok(impacts[0].end[0]>q.x+5);
+    if(scenario==='impact')assert.equal(events.filter(e=>e.type==='damage'&&e.health===0).length,2);
+  }
+});
+
+// AC: Missiles share vehicle and Co-op rules rather than acting like instant light pulses.
+// Behavior: Launch toward a parked car → see it intact during flight → destroy it without hitting a teammate.
+// @category: integration
+// @dependency: shared simulation, vehicle collision
+// @complexity: medium
+// ROI: 9
+test('bazooka impacts destroy a car only on contact and spare Co-op teammates',()=>{
+  const w=createWorld(levelFrom({...ground,cars:[[12,-39,0]]}));
+  const p=addPlayer(w,'p','P'),q=addPlayer(w,'q','Q');
+  const i=emptyInput(Math.PI/2,-.066),inputs=new Map([[p.id,i]]);
+  standOnItem(w,p,'bazooka','sky');
+  tick(w,inputs);
+  Object.assign(p,{zone:'park',x:0,y:-38.27,z:0,viewZ:0});
+  Object.assign(q,{x:10,y:-39,z:0});
+  i.draw=i.tap=true;
+  const start=w.cars[0].hp,events=[];
+  for(let k=0;k<18;k++)events.push(...tick(w,inputs));
+  assert.equal(w.cars[0].hp,start);
+  for(let k=0;k<70;k++)events.push(...tick(w,inputs));
+  assert.equal(w.cars[0].hp,0);
+  assert.equal(events.filter(e=>e.source==='wreck'&&e.type==='blast').length,1);
+  assert.ok(!events.some(e=>e.type==='damage'));
+});
+
 // AC: Every blaster runs dry. Only a pickup or a fresh life restores ammo.
 // Behavior: Hold fire and miss → run out → wait, stow, re-equip → collect ammo or switch blasters.
 // @category: core-functionality
@@ -406,7 +518,7 @@ test('blaster pickups are exclusive, respawn and give distinct results in Versus
 // @complexity: medium
 // ROI: 10
 test('ammo limits hits and misses, never regenerates and refills from shared pickups',()=>{
-  for(const kind of ['pulse','volt','nova']){
+  for(const kind of ['pulse','volt','nova','sniper','bazooka']){
     const w=createWorld(level),p=addPlayer(w,'p','Earl'),q=addPlayer(w,'q','Other');
     const i=emptyInput(0,.9),j=emptyInput(),inputs=new Map([[p.id,i],[q.id,j]]);
     const step=()=>tick(w,inputs);
@@ -438,6 +550,12 @@ test('ammo limits hits and misses, never regenerates and refills from shared pic
     standOnItem(w,p,replacement,'sky');step();
     assert.equal(p.blaster,replacement);
     assert.ok(p.ammo>0);
+    if(kind==='sniper'||kind==='bazooka') {
+      const supply=p.ammo;
+      i.tap=true;
+      for(let k=0;k<2.2/STEP;k++)step();
+      assert.equal(p.ammo,supply,'A tap during recovery must not fire the replacement blaster later');
+    }
     restart(w);
     assert.ok(p.ammo>0 && p.ammo===q.ammo && p.blaster==='pulse');
   }

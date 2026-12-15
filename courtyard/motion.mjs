@@ -118,6 +118,7 @@ export function bindMotion(avatar) {
     const extension=arc(p.draw,.31,.96);
     const kick=accent(age)*aim;
     const toss=pulseShape(tossAge,.13,.48);
+    const heavy=p.blaster==='bazooka',long=heavy||p.blaster==='sniper';
     const landing=pulseShape(.25-p.land,.052,.25);
     const follow=clamp(Math.atan2(sin(p.yaw-p.heading),cos(p.yaw-p.heading)),-.58,.58);
     const cycle=phase-stance*PI;
@@ -169,7 +170,9 @@ export function bindMotion(avatar) {
       near.add(motion);
       const draw=arc(p.draw,0,right?.31:.44);
       wrist.lerp(near,draw);
-      const raised=vec(right?-.167:-.046,right?-.104:-.137,right?.453:.488);
+      const raised=long
+        ?vec(right?(heavy?-.323:-.224):-.135,right?-.083:-.107,right?.32:.565)
+        :vec(right?-.167:-.046,right?-.104:-.137,right?.453:.488);
       raised.y+=.036*ease(p.focus)+.037*kick+.012*walk*cos(2*cycle+.22);
       raised.z+=.042*ease(p.focus)-.067*kick-.029*pump;
       raised.applyQuaternion(aimFrame).add(shoulderCenter);

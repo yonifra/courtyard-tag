@@ -56,6 +56,16 @@ Pulse starts with 24, the blue Volt-16 with 36 and orange Nova with 12.
 Yellow cases (three yellow bars on the radar) refill the current blaster.
 Picking up another blaster gives you a fresh supply. Green kits restore up to
 50 HP in Versus or one shield cell in solo. They stay put at full health.
+
+Look for two more pickups in the park and Sky Court. Blue crosshairs on
+the radar mark the Barrett M107A1 (5 rounds). Focus for a 5x view with
+right mouse, Z or the touch viewfinder. One hit can score a long-range
+KO against an unshielded rival in Versus. Olive triangles mark the
+Bazooka (3 missiles). Everyone sees the missile travel before it bursts.
+The burst can tag several bots or rivals and destroy cars. It respects
+cover and spares teammates. Both pickups use the usual pulse controls
+and yellow ammo cases. The bar under Ammo fills between shots.
+
 Pink diamonds give a Flux trap. Press T or tap Trap to drop a glowing
 pad. It affects one opponent or bot and expires after 20 seconds. Only
 one of your pads can be active. In solo or Co-op use them in the park.

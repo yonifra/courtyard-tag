@@ -31,8 +31,8 @@ and build with
   npm run build && node .build/online/vercel/web.mjs
 Publish only .build/online/vercel/public. Never serve the source tree,
 .build itself, or the entire ZIP. Railway uses the matching railway/
-package, not the Vercel output. The BX and ammo update requires protocol 6
-on both sides; update the server and client together between games.
+package, not the Vercel output. The scoped rifle and bazooka require
+protocol 7 on both sides. Update the server and client together between games.
 
 Asset rebuild (from this directory, Blender 5.3, Python with Pillow, NumPy,
 SciPy, Shapely and scikit-image). Regenerate only when the art changes.
@@ -82,11 +82,15 @@ challenge. Exploration is peaceful. Co-op bots follow the shared patrols.
 music.mjs renders an original stereo loop once with Web Audio and varies
 its level and filtering during play. No audio files or downloads are needed.
 motion.mjs solves the rig and pigeon poses in the browser.
+specialists.mjs builds the cosmetic models for the scoped rifle, bazooka
+and missile in Three.js. They do not require a Blender asset rebuild.
 The two bake steps sample this motion into a 229-frame Blender performance.
 Run them once after each park rebuild on the newly generated .blend.
 rooms.mjs receives control inputs over /play. world.mjs owns hits,
 respawns, vehicle contacts, item availability and Flux pads. Pickup sites
 are fixed across builds of the same protocol. Room snapshots include
-ammo, pickup cooldowns, active pads and pouches, and car condition.
+ammo, cooldowns, active pads and pouches, car condition and missile paths.
+Clients animate each flight using the room clock. Only world.mjs resolves
+collisions and awards tags, including when someone joins mid-flight.
 The client never selects an authoritative score or player position. No
 remote art, tracking, account system or persistent user data is required.

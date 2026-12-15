@@ -2,8 +2,10 @@ import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone} from 'three/addons/utils/SkeletonUtils.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {areaFor,available,BLASTERS,BOOM_RADIUS,CAR_HP,COLORS,clamp,ease,elevation,ITEM_COLORS,RUN_SPEED,RUSH_TIME,TRAP_RADIUS,viewpoint,WALK_SPEED} from './world.mjs';
+import {areaFor,available,BLASTERS,BOOM_RADIUS,CAR_HP,COLORS,clamp,ease,elevation,ITEM_COLORS,
+  missilePoint,RUN_SPEED,RUSH_TIME,TRAP_RADIUS,viewpoint,WALK_SPEED} from './world.mjs';
 import {accent,bindMotion,pigeonPose} from './motion.mjs';
+import {specialists} from './specialists.mjs';
 
 const vec=(x,y,z)=>new T.Vector3(x,z,-y);
 const Z=new T.Vector3(0,0,1);
@@ -208,6 +210,10 @@ const cube=new T.BoxGeometry();
 const circle=new T.RingGeometry(.75,1,34);
 const particle=new T.OctahedronGeometry(.045);
 
+export function scopeProgress(p) {
+  return p.blaster==='sniper' && p.car<0 && !p.respawnAt ? ease(p.focus)*ease(p.draw) : 0;
+}
+
 function piece(parent,geometry,m,at,scale) {
   const o=mesh(parent,geometry,m,at);
   o.scale.set(...scale);
@@ -216,7 +222,8 @@ function piece(parent,geometry,m,at,scale) {
 
 function tagger(group,slot) {
   const mount=new T.Group(),device=new T.Group();
-  const models={pulse:device,volt:gear.volt.clone(),nova:gear.nova.clone()};
+  const models={pulse:device};
+  for(const kind of Object.keys(BLASTERS))if(kind!=='pulse')models[kind]=gear[kind].clone();
   mount.add(...Object.values(models));
   group.add(mount);
   const energy=glow(COLORS[slot]);
@@ -232,7 +239,7 @@ function tagger(group,slot) {
   function animate(kick,kind) {
     for(const key in models)models[key].visible=key===kind;
     if(kind!=='pulse') {
-      models[kind].position.z=-.04*kick;
+      models[kind].position.z=-(specialists[kind]?.078:.04)*kick;
       return;
     }
     core.scale.set(.04+.022*kick,.04+.022*kick,.061+.056*kick);
@@ -289,18 +296,20 @@ function gearModels() {
     piece(boom,cube,cloth,[0,-.041,side*.134],[.024,.068,.012]).rotation.z=-.28;
   }
   piece(boom,ring,cord,[0,.085,0],[.078,.07,.14]).rotation.x=PI/2;
-  return {volt:batchModel(volt),nova:batchModel(nova),health:batchModel(health),
+  return {sniper:specialists.sniper,bazooka:specialists.bazooka,
+    volt:batchModel(volt),nova:batchModel(nova),health:batchModel(health),
     ammo:batchModel(ammo),trap:batchModel(trap),boom:batchModel(boom)};
 }
 
 function supplies(scene,level) {
   const glows=Object.fromEntries(Object.entries(ITEM_COLORS).map(([key,color])=>[key,glow(color)]));
+  const marker=new T.RingGeometry(.95,1,48);
   const pickups=level.items.map(item=>{
     const {kind,x,y}=item;
     const body=gear[kind].clone();
     body.position.copy(vec(x,y,item.z+.77));
-    body.scale.setScalar(kind==='volt'?1.35:1.52);
-    const halo=mesh(scene,circle,glows[kind]);
+    body.scale.setScalar(specialists[kind]?1.08:kind==='volt'?1.35:1.52);
+    const halo=mesh(scene,specialists[kind]?marker:circle,glows[kind]);
     groundShadow(halo,areaFor(level,item),x,y);
     halo.scale.setScalar(.57);
     scene.add(body);
@@ -316,7 +325,7 @@ function supplies(scene,level) {
         dx*sin(me.yaw)+dy*cos(me.yaw)<1 && available(world,item);
       if(!body.visible)continue;
       const t=world.time*1.84+item.id;
-      const angle=Math.atan2(dx,-dy)+(item.kind==='volt'||item.kind==='nova'?PI/2:0);
+      const angle=Math.atan2(dx,-dy)+(BLASTERS[item.kind]?PI/2:0);
       body.rotation.y=angle+(reduced?0:.3*sin(t));
       body.position.y=item.z+.77+(reduced?0:.068*sin(t));
     }
@@ -357,6 +366,38 @@ function supplies(scene,level) {
       }
     });
   };
+}
+
+function missileView(scene) {
+  const root=specialists.missile.clone();
+  const flame=piece(root,orb,glow(0xffb14f),[0,0,-.39],[.061,.061,.18]);
+  piece(root,orb,glow(0xfff7d1),[0,0,-.31],[.068,.068,.09]);
+  const haze=new T.MeshBasicMaterial({color:0xa9a599,transparent:true,opacity:.29,depthWrite:false});
+  const trail=new T.InstancedMesh(new T.IcosahedronGeometry(1,0),haze,12);
+  trail.frustumCulled=false;
+  const matrix=new T.Matrix4();
+  root.add(trail);
+  scene.add(root);
+  return {root,update(m,time,reduced) {
+    const age=Math.max(0,time-m.start);
+    const travel=BLASTERS.bazooka.speed*age;
+    root.visible=travel>.95;
+    if(!root.visible)return;
+    root.position.copy(vec(...missilePoint(m,time)));
+    root.quaternion.setFromUnitVectors(Z,vec(...m.dir).normalize());
+    flame.scale.z=reduced?.15:.2+.05*sin(age*37);
+    const length=Math.min(3.8,travel-1.5);
+    trail.visible=!reduced && length>0;
+    if(!trail.visible)return;
+    for(let i=0;i<trail.count;i++) {
+      const t=(i+(age*13)%1)/trail.count;
+      const r=(.079+.21*t)*ease(length)*(1-ease((t-.7)/.3));
+      matrix.makeScale(r,r,r*1.7);
+      matrix.setPosition(.047*sin(i*13)*t,.16*t*t,-.43-t*length);
+      trail.setMatrixAt(i,matrix);
+    }
+    trail.instanceMatrix.needsUpdate=true;
+  }};
 }
 
 function droneHull() {
@@ -469,7 +510,8 @@ function actor(scene,template,p,own) {
   }
   return {
     root,shadow,repaint,fire(time){last=time;},
-    tip:kind=>device.localToWorld(new T.Vector3(0,.024,kind==='volt'?.51:kind==='nova'?.44:.253)),
+    tip:kind=>device.localToWorld(kind==='sniper'?new T.Vector3(0,.081,.98):
+      new T.Vector3(0,.024,kind==='volt'?.51:kind==='nova'?.44:.253)),
     dispose(){
       scene.remove(root,shadow);
       shadow.material.dispose();
@@ -529,7 +571,7 @@ export async function makeView(canvas,map,progress) {
   });
 
   let width=0,height=0,shotTime=-1,stage=null,round=0;
-  const actors=new Map(), bots=[], bursts=[],blasts=[],queued=[];
+  const actors=new Map(), bots=[], bursts=[],blasts=[],missiles=[],queued=[];
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   const sparkMatrix=new T.Matrix4();
   function pulse(event,who) {
@@ -659,10 +701,7 @@ export async function makeView(canvas,map,progress) {
     }
     const level=areaFor(world.level,me);
     const switched=scenery.select(me.zone);
-    if (switched) {
-      renderer.shadowMap.needsUpdate=true;
-      scene.fog.density=me.zone==='sky'?.0053:.0096;
-    }
+    if(switched)renderer.shadowMap.needsUpdate=true;
     if(stage!==world || round!==world.round || switched) {
       stage=world;round=world.round;shotTime=-1;
       for(const a of actors.values())a.dispose();
@@ -682,14 +721,16 @@ export async function makeView(canvas,map,progress) {
     }
     for(const {event} of queued)if(event.zone===me.zone&&event.player===me.id)shotTime=world.time;
     camera.lookAt(dir.add(camera.position));
-    const zoom=ease(me.draw)*ease(me.focus);
+    const zoom=ease(me.draw)*ease(me.focus),optic=scopeProgress(me);
+    scene.fog.density=(me.zone==='sky'?.0053:.0096)*(1-.56*optic);
+    camera.zoom=1+(BLASTERS.sniper.zoom-1)*optic;
     if(!home&&me.car<0&&!reduced.matches) {
       const walk=ease(me.speed/WALK_SPEED)*(1-zoom)*(1-me.air);
       camera.rotateZ(-.0034*walk*sin(me.stride*2*PI)+.0016*me.turn*(1-zoom));
     }
     const sprint=ease((me.speed-WALK_SPEED)/(RUN_SPEED-WALK_SPEED));
     const rush=ease((RUSH_TIME-me.rush)/.21)*ease(me.rush/.49);
-    camera.fov=home?53:me.car>=0?59+(reduced.matches?0:6*ease(me.speed/16)):56-3*ease(me.draw)-21*zoom
+    camera.fov=home?53:me.car>=0?59+(reduced.matches?0:6*ease(me.speed/16)):56-3*ease(me.draw)-21*(zoom-optic)
       +(reduced.matches?0:(4+3*rush)*sprint*(1-zoom)+.53*accent(world.time-shotTime));
     // Maintain shoulder clearance in portrait without shifting the reticle off the game ray.
     if(!home && camera.aspect<.86)
@@ -702,17 +743,25 @@ export async function makeView(canvas,map,progress) {
       if(p.zone!==me.zone)continue;
       if(!actors.has(p.id))actors.set(p.id,actor(scene,earl.scene,p,p.id===me.id));
       const distance=camera.position.distanceTo(vec(p.x,p.y,p.z+1.36));
-      const hide=!home && (p.id===me.id?pov.dist<.765:distance<1.13);
+      const hide=!home && (p.id===me.id?pov.dist<.765||optic>.25:distance<1.13);
       const current=actors.get(p.id);
       for(const {event} of queued)if(event.player===p.id)current.fire(world.time);
       current.repaint(p,world,hide,distance);
     }
     for (const {event,who} of queued) {
+      if(event.kind==='missile' || (event.player===me.id&&optic>.25))continue;
       const a=actors.get(event.player);
       if(a && event.zone===me.zone && event.round===world.round)
         launch(event,BLASTERS[event.blaster].color??COLORS[who.slot],a.tip(event.blaster));
     }
     queued.length=0;
+    missiles.forEach(m=>{m.root.visible=false;});
+    let count=0;
+    for(const m of world.missiles)if(m.zone===me.zone) {
+      const model=missiles[count]??=missileView(scene);
+      model.update(m,world.time,reduced.matches);
+      count++;
+    }
     const mark=world.charge;
     warning.visible=!!mark;
     if(mark) {
