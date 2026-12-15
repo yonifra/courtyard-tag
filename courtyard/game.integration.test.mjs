@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import ground from './.build/ground.json' with {type:'json'};
 import {gameServer} from './rooms.mjs';
-import {levelFrom, addPlayer, emptyInput, move, createWorld, elevation, target, tick, STEP, PROTOCOL,
+import {levelFrom, addPlayer, emptyInput, move, createWorld, elevation, target, tick, STEP, PROTOCOL, BLASTER_SLOTS,
   doorAt, restart, snapshot, VERSUS_GOAL, flying, BIRD_FLIGHT, RUN_SPEED, TARGET_COUNT, viewpoint} from './world.mjs';
 import {pigeonPose} from './motion.mjs';
 
@@ -415,8 +415,63 @@ function standOnItem(w,p,kind,zone='park') {
   return item.id;
 }
 
+function selectSlot(w,p,inputs,kind) {
+  inputs.get(p.id).select=BLASTER_SLOTS.indexOf(kind)+1;
+  tick(w,inputs);
+  assert.equal(p.blaster,kind);
+}
+
+// AC: Collect multiple blasters without an automatic swap or losing the supply in another slot.
+// Behavior: Collect two items → switch and return → refill an inactive slot → restart with only Pulse.
+// @category: core-functionality
+// @dependency: shared simulation, pickups
+// @complexity: medium
+// ROI: 10
+test('picking up gear keeps the active selection and independent supplies until a new life',()=>{
+  for(const mode of ['solo','coop','versus']) {
+    const w=createWorld(level,mode),p=addPlayer(w,'one','One');
+    const input=emptyInput(0,.8),inputs=new Map([[p.id,input]]);
+    p.ammo=7;
+    for(const kind of ['volt','nova']) {
+      standOnItem(w,p,kind);
+      tick(w,inputs);
+      assert.equal(p.blaster,'pulse');
+      assert.equal(p.ammo,7);
+    }
+    input.select=5;
+    assert.ok(tick(w,inputs).some(e=>e.type==='notice'&&e.player===p.id));
+    assert.equal(p.blaster,'pulse');
+    selectSlot(w,p,inputs,'volt');
+    const full=p.ammo;
+    input.draw=input.tap=true;
+    for(let j=0;j<10;j++)tick(w,inputs);
+    assert.equal(p.ammo,full-1);
+    selectSlot(w,p,inputs,'nova');
+    const nova=p.ammo;
+    selectSlot(w,p,inputs,'pulse');
+    assert.equal(p.ammo,7);
+    selectSlot(w,p,inputs,'volt');
+    assert.equal(p.ammo,full-1);
+    selectSlot(w,p,inputs,'nova');
+    const refill=standOnItem(w,p,'volt','sky');
+    tick(w,inputs);
+    assert.equal(p.blaster,'nova');
+    assert.equal(p.ammo,nova);
+    assert.ok(w.itemTimes[refill]>w.time);
+    selectSlot(w,p,inputs,'volt');
+    assert.equal(p.ammo,full);
+    selectSlot(w,p,inputs,'pulse');
+    w.time=w.itemTimes[refill];
+    assert.ok(!tick(w,inputs).some(e=>e.type==='pickup'),'A full reserve should leave the item for a friend');
+    restart(w);
+    input.select=2;
+    tick(w,inputs);
+    assert.equal(p.blaster,'pulse');
+  }
+});
+
 // AC: Both levels contain shared blaster upgrades that change gameplay.
-// Behavior: Reach the same pickup together → one player equips it → compare real pulse damage and cadence.
+// Behavior: Reach the same pickup together → only the collector can select it → compare the results.
 // @category: core-functionality
 // @dependency: exported geometry, shared simulation
 // @complexity: medium
@@ -429,7 +484,8 @@ test('blaster pickups are exclusive, respawn and give distinct results in Versus
     const id=standOnItem(w,p,kind,'sky');
     standOnItem(w,q,kind,'sky');
     tick(w,inputs);
-    assert.equal(p.blaster,kind);
+    j.select=BLASTER_SLOTS.indexOf(kind)+1;
+    selectSlot(w,p,inputs,kind);
     assert.equal(q.blaster,'pulse');
     const ready=snapshot(w).itemTimes[id];
     assert.ok(ready>w.time);
@@ -448,7 +504,7 @@ test('blaster pickups are exclusive, respawn and give distinct results in Versus
     tick(w,inputs);
     standOnItem(w,q,kind,'sky');
     tick(w,inputs);
-    assert.equal(q.blaster,kind);
+    selectSlot(w,q,inputs,kind);
     restart(w);
     assert.equal(p.blaster,'pulse');
     assert.equal(w.itemTimes[id],0);
@@ -468,7 +524,7 @@ test('the scoped rifle reaches across the park and never queues a released tap d
   const step=()=>tick(w,inputs);
   standOnItem(w,p,'sniper','sky');
   step();
-  assert.equal(p.blaster,'sniper');
+  selectSlot(w,p,inputs,'sniper');
   Object.assign(p,{zone:'park',x:-42,y:39.2,z:0,viewZ:0});
   Object.assign(q,{zone:'park',x:42,y:38.46,z:0,viewZ:0});
   i.draw=i.focus=true;
@@ -510,6 +566,7 @@ test('a bazooka missile has travel time, can miss a moving rival and cannot blas
     const step=()=>tick(w,inputs);
     standOnItem(w,p,'bazooka');
     step();
+    selectSlot(w,p,inputs,'bazooka');
     Object.assign(p,{x:-20,y:39.2,z:0,viewZ:0});
     Object.assign(q,{zone:'park',x:1.1,y:38.47,z:0,viewZ:0});
     Object.assign(r,{zone:'park',x:1.4,y:41.2,z:0,viewZ:0});
@@ -556,6 +613,7 @@ test('bazooka impacts destroy a car only on contact and spare Co-op teammates',(
   const i=emptyInput(Math.PI/2,-.066),inputs=new Map([[p.id,i]]);
   standOnItem(w,p,'bazooka','sky');
   tick(w,inputs);
+  selectSlot(w,p,inputs,'bazooka');
   Object.assign(p,{zone:'park',x:0,y:-38.27,z:0,viewZ:0});
   Object.assign(q,{x:10,y:-39,z:0});
   i.draw=i.tap=true;
@@ -579,7 +637,7 @@ test('ammo limits hits and misses, never regenerates and refills from shared pic
     const w=createWorld(level),p=addPlayer(w,'p','Earl'),q=addPlayer(w,'q','Other');
     const i=emptyInput(0,.9),j=emptyInput(),inputs=new Map([[p.id,i],[q.id,j]]);
     const step=()=>tick(w,inputs);
-    if(kind!=='pulse') {standOnItem(w,p,kind);step();}
+    if(kind!=='pulse') {standOnItem(w,p,kind);step();selectSlot(w,p,inputs,kind);}
     const full=p.ammo;
     assert.ok(Number.isInteger(full)&&full>0,'Expected a finite starting supply');
     Object.assign(p,{x:0,y:-39,z:0});
@@ -605,7 +663,9 @@ test('ammo limits hits and misses, never regenerates and refills from shared pic
     p.ammo=0;
     const replacement=kind==='nova'?'volt':'nova';
     standOnItem(w,p,replacement,'sky');step();
-    assert.equal(p.blaster,replacement);
+    assert.equal(p.blaster,kind);
+    assert.equal(p.ammo,0);
+    selectSlot(w,p,inputs,replacement);
     assert.ok(p.ammo>0);
     if(kind==='sniper'||kind==='bazooka') {
       const supply=p.ammo;
@@ -613,6 +673,8 @@ test('ammo limits hits and misses, never regenerates and refills from shared pic
       for(let k=0;k<2.2/STEP;k++)step();
       assert.equal(p.ammo,supply,'A tap during recovery must not fire the replacement blaster later');
     }
+    selectSlot(w,p,inputs,kind);
+    assert.equal(p.ammo,0);
     restart(w);
     assert.ok(p.ammo>0 && p.ammo===q.ammo && p.blaster==='pulse');
   }

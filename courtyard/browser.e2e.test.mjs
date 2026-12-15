@@ -502,9 +502,11 @@ test('the unzipped private host synchronizes four separate Chrome players', {tim
     await victim.page.getByText('Knocked out',{exact:true}).waitFor({state:'hidden'});
     assert.equal(await hp.getAttribute('aria-valuenow'),'100');
     await host.page.keyboard.down('w');
-    await Promise.all(all.map(p=>p.reached(()=>p.state.players[0].blaster==='volt')));
+    await host.button('Select Volt-16').waitFor();
     await host.page.keyboard.up('w');
-    await host.page.getByText('Volt-16',{exact:true}).waitFor();
+    assert.equal(host.state.players[0].blaster,'pulse');
+    await host.page.keyboard.press('2');
+    await Promise.all(all.map(p=>p.reached(()=>p.state.players[0].blaster==='volt')));
     assert.ok(all.every(p=>p.state.itemTimes.some(t=>t>p.state.time)));
     await host.snap('upgrade');
     await host.page.keyboard.down('s');
@@ -527,7 +529,7 @@ test('the unzipped private host synchronizes four separate Chrome players', {tim
 });
 
 // AC: Both new pickups work with the existing controls and are visible to other room members.
-// Behavior: Collect the rifle and launcher → scope and fire on touch → follow one shared missile to impact.
+// Behavior: Collect without switching → choose slots by touch and key → switch back with independent ammo.
 // @category: e2e
 // @dependency: full-system
 // @complexity: high
@@ -556,9 +558,12 @@ test('room players share both specialist pickups, a scoped shot and a slow missi
     await a.reached(()=>a.state.players[0].y> -4.99);
     await left.up('w');await left.up('a');
     await both(p=>p.state.players.every(q=>q.speed<.1));
-    for(const p of [a,b])assert.deepEqual(p.state.players.map(q=>q.blaster),['sniper','bazooka']);
-    await a.page.getByText('Barrett M107A1',{exact:true}).waitFor();
-    await b.page.getByText('Bazooka',{exact:true}).waitFor();
+    for(const p of [a,b])assert.deepEqual(p.state.players.map(q=>q.blaster),['pulse','pulse']);
+    const startAmmo=a.state.players[0].ammo;
+    await a.button('Select Barrett M107A1').tap();
+    await right.press('5');
+    await both(p=>p.state.players[0].blaster==='sniper' && p.state.players[1].blaster==='bazooka');
+    const collected=a.state.players[0].ammo;
     await right.press('e');
     await b.reached(()=>b.state.players[1].draw===1);
     await b.snap('bazooka');
@@ -577,6 +582,10 @@ test('room players share both specialist pickups, a scoped shot and a slow missi
     await scope.waitFor({state:'hidden'});
     await a.resize(844,390);
     await a.snap('rifle');
+    await a.button('Select Pulse').tap();
+    await both(p=>p.state.players[0].blaster==='pulse' && p.state.players[0].ammo===startAmmo);
+    await left.press('4');
+    await both(p=>p.state.players[0].blaster==='sniper' && p.state.players[0].ammo===collected-1);
     const ammo=b.state.players[1].ammo;
     await right.press('f');
     await both(p=>p.state.missiles?.length===1 && p.state.time-p.state.missiles[0].start>=.4 &&

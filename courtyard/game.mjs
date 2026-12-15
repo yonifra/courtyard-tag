@@ -1,6 +1,7 @@
 import ground from './.build/ground.json';
-import {addPlayer, alignCar, areaFor, available, BLASTERS, CAPACITY, CAR_HP, carAt, carCondition, CHARACTERS, CHAT_LIMIT, clamp, COLORS, createWorld, doorAt,
-  drawProgress, ease, emptyInput, insideCharge, ITEM_COLORS, levelFrom, MAX_HEALTH, PROTOCOL, REJOIN_GRACE_MS,
+import {addPlayer, alignCar, ammoFor, areaFor, available, BLASTERS, BLASTER_SLOTS, CAPACITY, CAR_HP, carAt, carCondition,
+  CHARACTERS, CHAT_LIMIT, clamp, COLORS, createWorld, doorAt, drawProgress, ease, emptyInput, insideCharge,
+  ITEM_COLORS, levelFrom, MAX_HEALTH, PROTOCOL, REJOIN_GRACE_MS,
   restart, RUN_SPEED, RUSH_TIME, SHIELDS, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
 import {makeView,scopeProgress} from './view.mjs';
 import {createMusic} from './music.mjs';
@@ -426,6 +427,7 @@ function sendControls() {
   if(mode==='online' && latest && socket?.readyState===WebSocket.OPEN && !world.done) {
     socket.send(JSON.stringify({type:'input',input}));
     input.tap=input.jump=input.use=input.trap=input.toss=false;
+    input.select=0;
     onlineFrame=performance.now();
   }
 }
@@ -473,7 +475,7 @@ function applyState(msg,joining) {
         return {...p};
       }
       for (const k of ['name','tags','slot','grounded','shieldUntil','travelUntil','away','rush','health',
-        'blaster','ammo','hasTrap','hasBoom','cooldown','slowCycle'])prior[k]=p[k];
+        'blaster','ammo','reserve','hasTrap','hasBoom','cooldown','slowCycle'])prior[k]=p[k];
       return prior;
     });
     for (const b of msg.bots)world.bots[b.id].tagged=b.tagged;
@@ -611,9 +613,10 @@ function gameEvent(e) {
     else if(e.kind==='ammo')toast('Ammo refilled');
     else if(e.kind==='boom')toast(touch.matches?'ChasquiBoom · Tap Toss':'ChasquiBoom · G to throw');
     else if(e.kind==='trap')toast(touch.matches?'Flux ready · Tap Trap':`Flux ready · ${trapKey()} to drop`);
-    else if(e.kind==='sniper')toast(`${BLASTERS.sniper.name} · ${touch.matches?'Tap Focus':'Hold Z or right-click'} for ${BLASTERS.sniper.zoom}×`);
-    else if(e.kind==='bazooka')toast(`Bazooka · ${BLASTERS.bazooka.capacity} missiles`);
-    else toast(e.kind==='volt'?'Volt-16 · Rapid pulses':'Nova · Heavy pulses');
+    else {
+      const name=BLASTERS[e.kind].name,slot=BLASTER_SLOTS.indexOf(e.kind)+1;
+      toast(e.refill?`${name} refilled`:`${name} added · ${touch.matches?'Tap its slot':`Press ${slot}`} to select`);
+    }
   } else if(e.type==='botTag'||e.type==='damage')damageFeedback(e);
   else if(e.type==='pulse')pulse(e);
 }
@@ -746,6 +749,16 @@ function equip() {
   sendControls();
 }
 
+function selectSlot(slot) {
+  if(!active()||mode==='explore'||me().car>=0)return;
+  const kind=BLASTER_SLOTS[slot-1];
+  if(ammoFor(me(),kind)===undefined)return toast(`Collect ${BLASTERS[kind].name} first`);
+  input.select=slot;
+  input.tap=false;
+  sendControls();
+  canvas.focus({preventScroll:true});
+}
+
 function updateFocus() {
   if(!active()||mode==='explore'||me().car>=0)return;
   input.focus=mouseFocus||touchFocus||keys.has('KeyZ');
@@ -772,9 +785,45 @@ actionButton('focus',()=>{
   updateFocus();
 });
 
+const slots=BLASTER_SLOTS.map((kind,index)=>{
+  const slot=index+1,name=BLASTERS[kind].name;
+  const button=document.createElement('button'),key=document.createElement('kbd');
+  const label=document.createElement('span'),count=document.createElement('b');
+  button.id=`slot${slot}`;
+  button.setAttribute('aria-label',`Select ${name}`);
+  button.setAttribute('aria-keyshortcuts',String(slot));
+  key.textContent=String(slot);
+  label.textContent=kind==='sniper'?'Barrett':name;
+  button.append(key,label,count);
+  $('inventory').append(button);
+  actionButton(button.id,()=>selectSlot(slot));
+  return {button,count,kind};
+});
+
+function inventoryHud(p) {
+  show('inventory',p.car<0 && !p.respawnAt && Object.keys(p.reserve).length>0);
+  if($('inventory').hidden)return;
+  for(const {button,count,kind} of slots) {
+    const ammo=ammoFor(p,kind),missing=ammo===undefined;
+    if(button.hidden!==missing)button.hidden=missing;
+    if(missing)continue;
+    const chosen=String(kind===p.blaster);
+    if(button.getAttribute('aria-pressed')!==chosen)button.setAttribute('aria-pressed',chosen);
+    if(count.textContent!==String(ammo)) {
+      count.textContent=String(ammo);
+      button.setAttribute('aria-description',`${ammo} remaining`);
+      button.classList.toggle('empty',!ammo);
+    }
+  }
+}
+
+function emptyHint() {
+  toast(Object.values(me().reserve).some(n=>n>0)?'Empty · Select another slot':'Empty · Find a yellow case or another blaster');
+}
+
 function trigger() {
   if(!active()||mode==='explore'||me().car>=0)return;
-  if(!me().ammo)return toast('Empty · Find a yellow case or another blaster');
+  if(!me().ammo)return emptyHint();
   input.draw=true;input.tap=true;
   input.touch=!!firePointer||touch.matches;
   input.fire=!!firePointer||mouseFire||keys.has('KeyF');
@@ -849,6 +898,7 @@ window.addEventListener('keydown',e=>{
     else input.jump=true;
   }
   if(e.code==='KeyE')equip();
+  if(/^Digit[1-5]$/.test(e.code))selectSlot(Number(e.code.at(-1)));
   if(e.code==='KeyF')trigger();
   if(e.code==='KeyC')copyInvite();
   if(e.code==='KeyI')showInvite();
@@ -1092,6 +1142,7 @@ function hud(now) {
   shieldHud(p,now);
   show('health',versus);
   show('ammo',mode!=='explore'&&!driving&&!p.respawnAt);
+  inventoryHud(p);
   const capacity=BLASTERS[p.blaster].capacity;
   show('cycle',p.slowCycle && p.cooldown>0 && p.ammo>0);
   if(!$('cycle').hidden)$('cycle').style.transform=`scaleX(${clamp(1-p.cooldown/p.slowCycle,0,1)})`;
@@ -1101,7 +1152,7 @@ function hud(now) {
     $('ammo').classList.toggle('low',p.ammo<=capacity/4);
     $('fire').classList.toggle('empty',!p.ammo);
     text('supply',`${p.ammo}/${capacity}`);
-    if(!p.ammo&&!p.respawnAt)toast('Empty · Find a yellow case or another blaster');
+    if(!p.ammo&&!p.respawnAt)emptyHint();
   }
   if(versus && $('health').getAttribute('aria-valuenow')!==String(p.health)) {
     text('hp',String(p.health));

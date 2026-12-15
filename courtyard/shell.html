@@ -72,6 +72,7 @@
         <div id="shield" role="meter" aria-label="Shield" aria-valuemin="0" hidden><svg><use href="#shieldIcon"/></svg>Shield<span id="cells"></span></div>
         <div id="ammo" role="meter" aria-label="Ammo" aria-valuemin="0" hidden>Ammo <b id="supply"></b><i id="cycle" hidden></i></div>
       </div>
+      <div id="inventory" role="group" aria-label="Inventory" hidden></div>
       <div id="dash" hidden><span id="gear">P</span><b id="speed">0</b> km/h<span id="modelName" hidden></span>
         <span id="condition" role="meter" aria-label="Car condition" aria-valuemin="0" aria-valuemax="100"><svg><use href="#carIcon"/></svg><b id="repair"></b></span>
       </div>
@@ -154,6 +155,7 @@
           <dt>Move · run · jump</dt><dd>WASD · Shift · Space</dd>
           <dt>Look around</dt><dd>Mouse or arrows</dd>
           <dt>Draw or stow</dt><dd>E</dd>
+          <dt>Select a slot</dt><dd>1–5</dd>
           <dt>Light pulse</dt><dd>Click or F</dd>
           <dt>Focus</dt><dd>Right click or Z</dd>
           <dt>Drop Flux trap</dt><dd id="trapShortcut">T</dd>
@@ -166,7 +168,7 @@
         </dl>
       </details>
       <p class="touchHint">Push farther to sprint. Tap the viewfinder to focus. Hold and drag the gold button to aim and pulse. In a car, steer with the pad and pull back to reverse.</p>
-      <p id="gearHint">Walk over gear to switch. Blue crosshairs mark the Barrett M107A1 (Focus for 5×). Olive triangles mark the Bazooka. Yellow cases refill ammo and green kits heal. Pink diamonds give a trap. Press G or tap Toss for ChasquiBoom.</p>
+      <p id="gearHint">Pickups fill your inventory without switching. Press 1–5 or tap a slot to select it. Yellow cases refill the selected slot. Blue crosshairs mark the Barrett M107A1 (Focus for 5×). Olive triangles mark the Bazooka. Green kits heal. Pink diamonds give a trap. Press G or tap Toss for ChasquiBoom.</p>
     </div>
     <div class="bottom">
       <button id="resume" class="primary" hidden>Resume</button>

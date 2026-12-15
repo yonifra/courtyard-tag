@@ -1,5 +1,5 @@
 // Coordinates are shared with Blender: x/y on the ground, z above it. Angles in radians.
-export const PROTOCOL = 8;
+export const PROTOCOL = 9;
 export const CHAT_LIMIT = 160;
 export const CHARACTERS = ['Earl','Victor','Noa','Rafi'];
 export const CAPACITY = CHARACTERS.length;
@@ -21,6 +21,7 @@ export const BLASTERS = {
   sniper:{name:'Barrett M107A1',interval:1.65,damage:MAX_HEALTH,reach:175,capacity:5,color:'#bcd8fa',zoom:5},
   bazooka:{name:'Bazooka',interval:1.9,damage:CAR_HP,reach:88,capacity:3,color:'#c1d789',speed:17,burst:4.6}
 };
+export const BLASTER_SLOTS=Object.keys(BLASTERS);
 export const ITEM_COLORS={
   volt:BLASTERS.volt.color,nova:BLASTERS.nova.color,sniper:BLASTERS.sniper.color,bazooka:BLASTERS.bazooka.color,
   health:'#5bffbc',trap:'#ff6597',ammo:'#ffe253',boom:'#fffdf2'
@@ -151,13 +152,14 @@ function obstructed(level,x,y,z,r,up) {
 
 export function emptyInput(yaw=.98,pitch=-.057) {
   return {forward:0,right:0,yaw,pitch,run:false,jump:false,draw:false,focus:false,fire:false,tap:false,use:false,brake:false,
-    trap:false,toss:false,touch:false};
+    trap:false,toss:false,touch:false,select:0};
 }
 
 export function validInput(data) {
   return !!data && typeof data==='object' && !Array.isArray(data)
     && ['forward','right','yaw','pitch'].every(k=>Number.isFinite(data[k]))
     && abs(data.forward)<=1 && abs(data.right)<=1 && abs(data.yaw)<1e5 && abs(data.pitch)<=1.31
+    && Number.isInteger(data.select) && data.select>=0 && data.select<=BLASTER_SLOTS.length
     && ['run','jump','draw','focus','fire','tap','use','brake','trap','toss','touch'].every(k=>typeof data[k]==='boolean');
 }
 
@@ -180,7 +182,7 @@ function player(world,id,name,slot) {
   const {yaw,pitch}=emptyInput(angle,versus?-.022:undefined);
   return {id,name,slot,...position(versus?'sky':'park',x,y,elevation(area,x,y),yaw,pitch),
     tags:0,shieldUntil:0,travelUntil:0,cooldown:0,slowCycle:0,blaster:'pulse',ammo:BLASTERS.pulse.capacity,
-    hasTrap:false,hasBoom:false,...(versus?{health:MAX_HEALTH,respawnAt:0}:{})};
+    reserve:{},hasTrap:false,hasBoom:false,...(versus?{health:MAX_HEALTH,respawnAt:0}:{})};
 }
 
 export function doorAt(level,p) {
@@ -516,7 +518,7 @@ function damage(world,p,q,amount,source,events) {
   stopCar(world,q);
   q.car=-1;
   q.respawnAt=world.time+2.5;
-  q.blaster='pulse';q.ammo=0;q.hasTrap=q.hasBoom=false;
+  q.blaster='pulse';q.ammo=0;q.reserve={};q.hasTrap=q.hasBoom=false;
   q.draw=q.focus=q.speed=q.rush=q.cooldown=q.slowCycle=0;
   if(++p.tags===VERSUS_GOAL) {
     world.done=true;
@@ -812,11 +814,28 @@ export function available(world,item) {
     world.time>=world.itemTimes[item.id];
 }
 
+export const ammoFor=(p,kind)=>kind===p.blaster?p.ammo:p.reserve[kind];
+
+function selectBlaster(p,input,events) {
+  const kind=BLASTER_SLOTS[input.select-1];
+  if(kind===p.blaster)return;
+  if(!Object.hasOwn(p.reserve,kind)) {
+    events.push({type:'notice',player:p.id,message:`Collect ${BLASTERS[kind].name} first`});
+    return;
+  }
+  p.reserve[p.blaster]=p.ammo;
+  p.blaster=kind;
+  p.ammo=p.reserve[kind];
+  delete p.reserve[kind];
+  input.tap=false;
+}
+
 function collect(world,p,events) {
   for(const item of world.level.items) {
     const {id,kind,zone,x,y,z}=item;
     if(zone!==p.zone || !available(world,item) || abs(p.z-z)>.55 || hypot(x-p.x,y-p.y)>1.04)continue;
     if(!inSight(areaFor(world.level,p),{x,y,z:z+.72},p.x,p.y,p.z+.85))continue;
+    let refill=false;
     if(kind==='health') {
       if(world.mode==='solo') {
         if(p.shields===SHIELDS)continue;
@@ -833,12 +852,14 @@ function collect(world,p,events) {
       p.hasBoom=true;
     } else {
       const next=kind==='ammo'?p.blaster:kind;
-      if(p.blaster===next && p.ammo===BLASTERS[next].capacity)continue;
-      p.blaster=next;
-      p.ammo=BLASTERS[next].capacity;
+      const amount=ammoFor(p,next),full=BLASTERS[next].capacity;
+      if(amount===full)continue;
+      refill=amount!==undefined;
+      if(next===p.blaster)p.ammo=full;
+      else p.reserve[next]=full;
     }
     world.itemTimes[id]=world.time+12;
-    events.push({type:'pickup',round:world.round,player:p.id,kind});
+    events.push({type:'pickup',round:world.round,player:p.id,kind,refill});
   }
 }
 
@@ -1033,7 +1054,9 @@ export function tick(world,inputs,dt=STEP) {
         if(input.trap && p.hasTrap)dropTrap(world,p,events);
         collect(world,p,events);
       }
+      if(input.select && world.mode!=='explore')selectBlaster(p,input,events);
     }
+    input.select=0;
     input.jump=input.use=input.trap=input.toss=false;
     if(world.done)return events;
   }

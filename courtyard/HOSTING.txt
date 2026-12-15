@@ -65,12 +65,17 @@ Tap the viewfinder to toggle focus. Tap the gold button for one pulse or
 hold and drag it to aim and repeat while moving. Release anywhere to stop.
 The arrow button jumps.
 
-Walk over a floating pickup to collect it. Each spot refills after 12
-seconds for the whole room. Each shot costs one round, including misses.
-Pulse starts with 24, the blue Volt-16 with 36 and orange Nova with 12.
+Walk over gear to add it without changing your selection. Press 1-5 or
+tap a slot to switch: 1 Pulse, 2 Volt-16, 3 Nova, 4 Barrett, 5 Bazooka.
+The gold slot is selected. Each shows its own remaining supply. Duplicate
+pickups refill that slot only and stay put if it's full. You keep your
+gear through car rides and lifts, but start each life with just Pulse.
+Each spot refills after 12 seconds for the whole room. Each shot costs
+one round, including misses. Pulse starts with 24, Volt-16 with 36 and
+Nova with 12.
 Yellow cases (three yellow bars on the radar) refill the current blaster.
-Picking up another blaster gives you a fresh supply. Green kits restore up to
-50 HP in Versus or one shield cell in solo. They stay put at full health.
+Green kits restore up to 50 HP in Versus or one shield cell in solo.
+They stay put at full health.
 
 Look for two more pickups in the park and Sky Court. Blue crosshairs on
 the radar mark the Barrett M107A1 (5 rounds). Focus for a 5x view with
@@ -104,9 +109,9 @@ Space brakes. On touch, use the pad to drive and steer, pull back to
 reverse, and hold Brake to stop. Look around with the mouse or a swipe.
 Press Q or tap Exit car to park and step out. Drive through bushes and
 over the grassy hill, low stones, curbs, paths and skate banks.
-Cars stop for Co-op teammates and
-shielded players. You can tag hovering bots on contact. In Versus,
-driving into an opponent on foot scores a KO, and hits on your car
+Cars stop for Co-op teammates and shielded players. You can tag hovering
+bots on contact. In Versus, driving into an opponent on foot scores a
+KO, and hits on your car
 reduce your HP. Walls, trees, buses and other cars stay solid.
 Repeated hits damage parked cars and vehicles driven by opponents.
 At half health they smoke; at zero they explode and disappear. The

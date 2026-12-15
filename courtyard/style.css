@@ -91,6 +91,22 @@ p{font-size:16px;line-height:1.5}
 .vitals{display:flex;gap:5px}
 #flock,#rush,#shield,#health,#ammo{display:flex;align-items:center;gap:6px;margin-top:5px;color:var(--teal);background:#071d1cd9;width:fit-content;border-radius:4px;padding:5px 9px;font-size:12px;font-weight:700}
 #ammo{position:relative;overflow:hidden;color:var(--gold);font-variant-numeric:tabular-nums}
+#inventory{
+  position:fixed;bottom:var(--pad);left:50%;transform:translateX(-50%);
+  display:flex;gap:5px;justify-content:center;width:min(490px,calc(100vw - 342px));
+}
+#inventory button{
+  display:grid;grid-template-columns:auto 1fr;gap:0 7px;align-content:center;min-width:0;
+  font-size:12px;line-height:16px;padding:4px 9px;background:#0b211eea;transition:none;
+}
+#inventory kbd{grid-row:span 2}
+#inventory span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#inventory b{color:var(--teal);font-size:14px;font-variant-numeric:tabular-nums}
+#inventory .empty b{color:var(--alert)}
+#inventory [aria-pressed="true"]{background:var(--gold);border-color:var(--cream);color:var(--deep)}
+#inventory [aria-pressed="true"] b{color:inherit}
+#inventory button:hover{border-color:var(--teal)}
+#hud:has(#inventory:not([hidden])) #tip{bottom:calc(var(--pad) + 54px)}
 #cycle{position:absolute;left:0;bottom:0;width:100%;height:3px;transform-origin:left;background:var(--teal)}
 #health.low,#ammo.low,#condition.low{color:var(--alert)}
 #fire.empty{background:#3f2623;color:var(--alert);border-color:var(--alert)}
@@ -229,6 +245,9 @@ dt{color:#bdcfc6}
   #chatLog>div{padding:3px 8px}
   #chatForm{order:-1;margin:0 0 6px}
   #hud:has(#chatForm:not([hidden])) :is(#tip,.topRight){display:none}
+  #inventory{position:static;transform:none;width:calc(100vw - var(--left) - var(--right));justify-content:start;margin-top:5px;gap:4px}
+  #inventory button{grid-template-columns:1fr;min-width:0;width:64px;min-height:44px;padding:2px;font-size:11px}
+  #hud:has(#inventory:not([hidden])) #tip,#hud:has(#chatForm:not([hidden])) #inventory{display:none}
   #dash{max-width:calc(100vw - var(--left) - var(--right))}
   #mobile button,#pad{position:absolute;touch-action:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
   #mobile button{padding:0}
@@ -304,6 +323,11 @@ dt{color:#bdcfc6}
 }
 @media (orientation:landscape) and (pointer:coarse),(orientation:landscape) and (max-width:740px){
   .topLeft{bottom:calc(var(--bottom) + 116px)}
+  #inventory{
+    position:fixed;left:calc(var(--left) + 184px);right:calc(var(--right) + 162px);width:auto;
+    top:max(12px,env(safe-area-inset-top));bottom:auto;justify-content:center;margin:0;
+  }
+  #hud:has(#inventory:not([hidden]))+#notice{top:64px}
   #chatLog{max-width:41vw}
   #chatForm{position:fixed;right:var(--right);top:max(12px,env(safe-area-inset-top));max-width:calc(100vw - var(--left) - var(--right) - 190px)}
   .topLeft:has(#chatForm:not([hidden])){bottom:var(--bottom)}
@@ -319,6 +343,9 @@ dt{color:#bdcfc6}
   #chatLog{max-height:23px;--chat-lines:1}
 }
 @media (orientation:landscape) and (max-width:634px) {
+  #hud:has(#inventory:not([hidden])) .mission svg{display:none}
+  #inventory{left:calc(var(--left) + 144px);right:calc(var(--right) + 158px);gap:2px}
+  #inventory button{font-size:10px}
   #toss,#trap:not([hidden])+#toss{right:auto;left:calc(var(--left) + 120px);bottom:calc(var(--bottom) + 12px)}
 }
 @media (max-height:570px),(max-width:360px){

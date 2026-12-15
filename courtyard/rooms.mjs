@@ -174,7 +174,7 @@ export function gameServer({level,html,publicOrigin:site,hostCode}) {
         if (!validInput(i))return reject(socket,'INPUT','Bad movement message.');
         const prev=room.inputs.get(player.id);
         room.inputs.set(player.id,{...i,jump:prev.jump||i.jump,tap:prev.tap||i.tap,use:prev.use||i.use,
-          trap:prev.trap||i.trap,toss:prev.toss||i.toss});
+          trap:prev.trap||i.trap,toss:prev.toss||i.toss,select:i.select||prev.select});
         room.clients.get(player.id).lastInput=now;
       } else if (msg.type==='chat') {
         if(typeof msg.text!=='string'||msg.text.length>CHAT_LIMIT||!/[^\s\p{C}]/u.test(msg.text))
