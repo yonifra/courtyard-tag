@@ -170,15 +170,34 @@ test('low players fit behind cover without becoming invisible in the open',()=>{
   }
 });
 
-// AC: The level has usable hiding spots that fit a crouching or crawling character.
+// AC: The mapped park stays open without invented obstacles.
+// Behavior: Walk upright across the plaza, garden path, lawn and side passages without detours.
+// @category: integration
+// @dependency: exported geometry, shared movement
+// @complexity: low
+// ROI: 9
+test('the original park routes are clear for upright walking',()=>{
+  for(const [x,y,yaw=0] of [
+    [15,5],[22,2.4],[-19,-14],[-33.4,2.6],[.35,7.6],[-46,-28,Math.PI/2],[45.7,-27.4,Math.PI/2]
+  ]) {
+    const p=addPlayer(createWorld(level,'explore'),'a','One');
+    const input={...emptyInput(yaw),forward:1};
+    const startX=x-2*Math.sin(yaw),startY=y-2*Math.cos(yaw);
+    p.x=startX;p.y=startY;p.z=p.viewZ=elevation(level,startX,startY);
+    for(let j=0;j<2/STEP;j++)move(level,p,input,STEP);
+    assert.ok(Math.hypot(p.x-startX,p.y-startY)>4,`Blocked near ${x}, ${y}`);
+  }
+});
+
+// AC: The fictional street loop and Sky Court have usable hiding spots.
 // Behavior: Enter the open ends of the raised planters → stay low inside → get out and stand.
 // @category: integration
 // @dependency: exported geometry, shared movement
 // @complexity: medium
 // ROI: 9
-test('real park, street and Sky Court passages allow the right stance through both openings',()=>{
+test('street and Sky Court passages allow the right stance through both openings',()=>{
   for(const [zone,x,y,stance] of [
-    ['park',15,5,'crawl'],['park',-14.5,46.5,'crawl'],['park',27,-46.65,'crawl'],
+    ['park',-14.5,46.5,'crawl'],['park',27,-46.65,'crawl'],
     ['sky',-8,5.65,'crawl'],['sky',8,-5.65,'crawl'],['sky',13,5.65,'crouch'],['sky',-13,-5.65,'crouch']
   ]) {
     const w=createWorld(level,'explore'),p=addPlayer(w,'a','One');
