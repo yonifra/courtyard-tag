@@ -12,8 +12,8 @@ Web game (from the repository root, Node.js 22+ and zip)
   npm run test:browser
 
 The repository includes the web inputs in .build: park.glb, ground.json,
-maps/april.jpg, earl.glb, victor.glb, noa.glb, rafi.glb and portraits.png. Only the
-optional art rebuild needs the original photos and Earl_Vance.blend,
+maps/april.jpg, earl.glb, victor.glb, noa.glb, rafi.glb, portraits.png and
+cards.webp. Only the optional art rebuild needs the original photos and Earl_Vance.blend,
 which are kept out of Git. Browser tests use Playwright's matching Chrome
 for Testing if installed, otherwise system Chrome, plus unzip and OpenSSL
 on loopback, including four browsers, separate HTTPS and WSS origins and an
@@ -46,6 +46,10 @@ rebuild are needed. Keep the portraits in CHARACTERS order. The same
 room slot selects the name, portrait and animated mesh. Custom display
 names never select a character. Deploy the room package too when updating
 the default names for players who leave their display name blank.
+
+The album uses a separate horizontal sheet, .build/cards.webp. Keep the
+four 5:7 cards in CHARACTERS order, followed by bonus card 005. The bonus
+is not a room seat. The web build embeds the sheet for offline play.
 
 Neighborhood rebuild (optional, Blender 5.3, Python with Pillow, NumPy,
 SciPy, Shapely and scikit-image). Regenerate only when the art changes.

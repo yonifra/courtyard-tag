@@ -51,13 +51,47 @@ function portrait(slot) {
   return image;
 }
 
-for(const [slot,name] of CHARACTERS.entries()) {
-  const member=document.createElement('span');
-  const image=portrait(slot);
-  image.setAttribute('aria-hidden','true');
-  member.append(image,name);
-  $('cast').append(member);
+const album=$('album');
+const cards=[
+  ['ארל מלך היונים','Earl shares his popcorn with a crowned pigeon.'],
+  ['ויקטור גרבוני','Victor meets a mischievous striped sock puppet.'],
+  ['נועה, נוע!','General Noa marches with three ducklings.'],
+  ['רפי קסטה','Rafi is tangled in his summer mixtape.'],
+  ['נטי שקית שקל','A bubblegum bubble and a bursting one-shekel bag of sweets.']
+];
+let cardIndex=0;
+const cardPosition=i=>`${i*100/(cards.length-1)}% 0`;
+
+function viewCard(index) {
+  cardIndex=(index+cards.length)%cards.length;
+  const [nickname,description]=cards[cardIndex];
+  $('cardFront').style.backgroundPosition=cardPosition(cardIndex);
+  $('cardFront').setAttribute('aria-label',description);
+  text('cardLabel',`${CHARACTERS[cardIndex]??'Bonus'} · ${cardIndex+1} / ${cards.length}`);
+  text('cardNickname',nickname);
+  if(!album.open)album.showModal();
 }
+
+for(const index of cards.keys()) {
+  const card=document.createElement('button'),art=document.createElement('i');
+  card.setAttribute('aria-label',`View ${CHARACTERS[index]??'bonus'} card`);
+  card.setAttribute('aria-haspopup','dialog');
+  art.className='cardArt';
+  art.style.backgroundPosition=cardPosition(index);
+  card.append(art,CHARACTERS[index]??'Bonus');
+  card.onclick=()=>viewCard(index);
+  $('cast').append(card);
+}
+$('cards').onclick=()=>viewCard(0);
+$('prevCard').onclick=()=>viewCard(cardIndex-1);
+$('nextCard').onclick=()=>viewCard(cardIndex+1);
+$('closeCards').onclick=()=>album.close();
+album.addEventListener('keydown',e=>{
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight') {
+    e.preventDefault();
+    viewCard(cardIndex+(e.key==='ArrowLeft'?-1:1));
+  }
+});
 
 function toast(message) {
   text('notice',message);
@@ -293,6 +327,7 @@ function home(clearRoom=false) {
 }
 
 function begin() {
+  if(album.open)album.close();
   if(dialog.open)dialog.close();
   closeChat(false);
   panel='';roster='';pending=0;hitUntil=0;seenDone=false;finishTime=0;

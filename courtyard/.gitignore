@@ -8,6 +8,7 @@ __pycache__/
 !.build/noa.glb
 !.build/rafi.glb
 !.build/portraits.png
+!.build/cards.webp
 !.build/park.glb
 !.build/ground.json
 !.build/maps/

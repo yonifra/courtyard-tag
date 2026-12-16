@@ -211,6 +211,44 @@ async function startOnline(t) {
   return {url,hostCode,drop,endpoint:origin.replace('https:','wss:')+'/play'};
 }
 
+// AC: Browse the four character cards and the Hebrew bonus card without joining a room.
+// Behavior: Open the album offline → page back to 005 → return to the cast and inspect a player's card.
+// @category: e2e
+// @dependency: full-system
+// @complexity: medium
+// ROI: 9
+test('the Israeli card album shows four characters and a bonus offline',{timeout:90000},async t=>{
+  const p=await participant(t,'cards',{offline:true,touch:true});
+  try {
+    await p.open(pathToFileURL(game).href);
+    const album=p.page.getByRole('dialog',{name:'Character cards'});
+    assert.ok(await p.button('Cards').isVisible(),'Open the album from the main menu');
+    await p.button('Cards').tap();
+    await album.getByText('ארל מלך היונים',{exact:true}).waitFor();
+    await p.page.keyboard.press('ArrowLeft');
+    await album.getByText('נטי שקית שקל',{exact:true}).waitFor();
+    await album.getByRole('img',{name:/one-shekel/}).waitFor();
+    await p.resize(320,656);
+    await p.snap('bonus-card');
+    await p.button('Next card').tap();
+    await album.getByText('ארל מלך היונים',{exact:true}).waitFor();
+    await p.button('Close cards').tap();
+    await p.button('Multiplayer').tap();
+    const cast=p.page.getByRole('group',{name:'Character cards'});
+    assert.deepEqual(await cast.getByRole('button').allTextContents(),['Earl','Victor','Noa','Rafi','Bonus']);
+    await p.button('View Victor card').tap();
+    await album.getByText('ויקטור גרבוני',{exact:true}).waitFor();
+    await p.page.keyboard.press('Escape');
+    await p.button('View bonus card').tap();
+    await album.getByText('נטי שקית שקל',{exact:true}).waitFor();
+    await p.button('Close cards').tap();
+    await p.button('Back').tap();
+    await p.resize(320,568);
+    await p.button('Explore the park').tap({trial:true});
+    assert.deepEqual([...p.requests,...p.sockets,...p.errors],[]);
+  } finally {await p.finish();}
+});
+
 // AC: Keep single-player available in a standalone offline browser game.
 // Behavior: Load disconnected → play, draw and tag a bot → return for a quiet walk.
 // @category: e2e

@@ -48,7 +48,12 @@
       <button class="textButton" id="explore"><svg><use href="#walk"/></svg>Explore the park</button>
       <p id="homeError" class="error" role="alert" hidden></p>
     </div>
-    <footer><span id="netMode">Offline</span><span class="rule"></span><button id="controls" class="textButton">Controls</button><div class="place"><svg><use href="#pin"/></svg> Kfar Saba <b>/</b> <bdi lang="he" dir="rtl">כפר סבא</bdi></div></footer>
+    <footer>
+      <span id="netMode">Offline</span><span class="rule"></span>
+      <button id="controls" class="textButton">Controls</button>
+      <button id="cards" class="textButton" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18 2 5l12-3 .5 2"/><rect x="8" y="7" width="12" height="15" rx="1"/><path d="m14 10 3 4-3 4-3-4Z"/></svg>Cards</button>
+      <div class="place"><svg><use href="#pin"/></svg> Kfar Saba <b>/</b> <bdi lang="he" dir="rtl">כפר סבא</bdi></div>
+    </footer>
   </main>
   <div id="hud" hidden>
     <div id="shade"></div>
@@ -123,7 +128,7 @@
   <dialog id="dialog" aria-labelledby="dialogTitle">
     <h2 id="dialogTitle">Controls</h2>
     <p id="message"></p>
-    <div id="cast" role="group" aria-label="Characters assigned by room seat" hidden></div>
+    <div id="cast" role="group" aria-label="Character cards" hidden></div>
     <form id="enter" hidden>
       <fieldset id="rules">
         <legend>Game mode</legend>
@@ -186,6 +191,18 @@
       <button id="resume" class="primary" hidden>Resume</button>
       <button id="again" class="primary" hidden>Play again</button>
       <button id="back">Back</button>
+    </div>
+  </dialog>
+  <dialog id="album" aria-label="Character cards">
+    <div id="cardFront" class="cardArt" role="img"></div>
+    <div id="cardTools">
+      <div aria-live="polite" aria-atomic="true">
+        <strong id="cardLabel"></strong>
+        <bdi id="cardNickname" lang="he" dir="rtl"></bdi>
+      </div>
+      <button id="prevCard" aria-label="Previous card" aria-keyshortcuts="ArrowLeft"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+      <button id="nextCard" aria-label="Next card" aria-keyshortcuts="ArrowRight"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+      <button id="closeCards" aria-label="Close cards" title="Close (Esc)" autofocus><svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></svg></button>
     </div>
   </dialog>
   <noscript>This browser game requires JavaScript and WebGL 2.</noscript>

@@ -3,6 +3,10 @@ GIBOREI ISRAEL / COURTYARD TAG
 Solo or a walk: open Giborei_Israel.html in a current WebGL 2 browser.
 No installation, server, accounts or internet connection are needed for solo.
 
+Choose Cards on the main menu or tap a card during room setup. Use the
+arrows to browse and Esc or the close button to return. Card 005 is a
+bonus. Browsing the album does not choose your character.
+
 Online with Vercel + Railway: use the separate Giborei_Israel_Online.zip.
 Its START-HERE.txt explains how to deploy the website and room service.
 The instructions below are for the self-hosted Giborei_Israel_Host.zip.

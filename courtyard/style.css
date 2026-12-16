@@ -137,9 +137,31 @@ p{font-size:16px;line-height:1.5}
   display:block;flex:none;width:21px;aspect-ratio:1;border-radius:50%;
   background:currentColor url(data:image/png;base64,CAST_DATA) 0 0 / 400% 100% no-repeat;
 }
-#cast{display:flex;justify-content:space-around;gap:6px;margin-top:12px}
-#cast span{display:grid;justify-items:center;gap:4px;color:var(--cream);font-size:13px;font-weight:700}
-#cast .portrait{width:clamp(36px,6vh,54px)}
+.cardArt{
+  display:block;width:100%;aspect-ratio:5/7;
+  background:var(--cream) url(data:image/webp;base64,CARDS_DATA) 0 0 / 500% 100% no-repeat;
+}
+#cast{display:grid;grid-template-columns:repeat(5,1fr);gap:clamp(4px,1vw,10px);margin-top:16px}
+#cast button{flex-direction:column;gap:5px;min-width:0;padding:0;border:0;background:none;font-size:13px}
+#cast button:last-child{color:var(--gold)}
+#cast button:hover{color:var(--teal);transform:translateY(-3px)}
+#cast .cardArt{border-radius:2px;box-shadow:0 2px 4px #05181387}
+#album{width:min(94vw,460px,calc(68dvh - 42px));max-height:96dvh;padding:10px;border-radius:8px}
+#cardTools{display:flex;align-items:center;gap:6px;margin-top:10px}
+#cardTools div{display:grid;gap:2px;flex:1;padding-inline:4px}
+#cardLabel{color:var(--gold);font-size:13px;font-variant-numeric:tabular-nums}
+#cardNickname{font-weight:700;text-align:left}
+#cardTools button{width:44px;min-height:44px;padding:0}
+#cardTools button:focus-visible{outline-offset:1px}
+#closeCards{color:var(--deep);background:var(--gold)}
+@media (max-height:500px) and (min-width:440px){
+  #album[open]{display:flex;gap:12px;width:fit-content}
+  #cardFront{width:calc(66dvh - 16px)}
+  #cardTools{display:grid;grid-template-columns:1fr 1fr;width:138px;align-content:center;margin:0}
+  #cardTools div,#closeCards{grid-column:1/-1}
+  #cardTools div{gap:6px;margin-bottom:10px}
+  #cardTools button{width:100%}
+}
 #players span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #players small{white-space:nowrap;color:var(--teal);font-weight:700}
 #players small.low{color:var(--alert)}
@@ -322,10 +344,12 @@ dt{color:#bdcfc6}
   .buttons{margin:10px 0 0}
   .buttons button{min-width:116px;min-height:40px;font-size:13px;padding:0 12px}
   .emblem{font-size:27px}
-  footer{position:absolute;bottom:17px;right:4vw}
   .topLeft{bottom:64px}
   #radar{left:auto;right:27px;bottom:auto;top:64px;width:64px;height:64px}
   #players li{padding:2px 4px}
+}
+@media (max-height:570px) and (min-width:640px){
+  footer{position:absolute;bottom:17px;right:4vw}
 }
 @media (pointer:coarse) {
   #tip{display:block;top:calc(max(12px,env(safe-area-inset-top)) + 56px);bottom:auto;font-size:13px;white-space:normal;width:max-content;max-width:62vw;padding:6px 10px}
@@ -377,20 +401,21 @@ dt{color:#bdcfc6}
   #inventory button{width:auto;min-width:44px;max-width:60px;flex:1 1 auto;font-size:10px;padding-inline:2px}
   #toss,#trap:not([hidden])+#toss{right:auto;left:calc(var(--left) + 120px);bottom:calc(var(--bottom) + 76px)}
 }
-@media (max-height:570px),(max-width:360px){
+@media (max-height:710px),(max-width:360px){
   #cast{margin-top:8px}
-  #cast span{font-size:12px}
-  #cast .portrait{width:35px}
+  #cast button{font-size:12px}
   #enter fieldset{margin-top:10px}
   #enter fieldset label{padding:8px 10px}
   #enter>label,#hostCodeField label{margin-top:10px}
+}
+@media (max-height:570px),(max-width:360px){
   dialog:has(#keymap:not([hidden])){padding:14px 18px}
   #dialogTitle{margin-bottom:8px}
   #message,.touchHint{font-size:13px}
   #keymap .mix,#gearHint{margin-top:4px}
   #keymap+.bottom{margin-top:12px}
 }
-@media (max-height:740px) and (min-width:600px){
+@media (max-height:810px) and (min-width:600px){
   dialog[open]:has(#enter:not([hidden])){
     display:grid;grid-template-columns:1fr 1.28fr;grid-template-rows:auto auto 1fr auto;
     column-gap:24px;width:min(768px,94vw);padding:18px 22px;
@@ -417,6 +442,10 @@ dt{color:#bdcfc6}
   #tip,#notice{top:max(162px,23%);max-width:86vw;width:max-content;font-size:13px}
 }
 @media (max-height:570px),(max-width:560px){.place{display:none}}
+@media (max-width:450px){
+  footer{gap:12px}
+  footer .rule{display:none}
+}
 @media (max-width:375px){
   #team{font-size:10px;padding-left:5px}.mission svg{display:none}.buttons button{font-size:13px;padding-inline:5px}
   .topRight{gap:6px}

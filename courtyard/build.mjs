@@ -11,10 +11,11 @@ await mkdir(folder,{recursive:true});
 const raw=path=>readFile(path,'utf8');
 const pack=async name=>gzipSync(await readFile(`.build/${name}.glb`),{level:9}).toString('base64');
 const actors=CHARACTERS.map(name=>name.toLowerCase());
-const [html,css,cast,park,sky,portraits,font,notices,app]=await Promise.all([
+const [html,css,cast,park,sky,portraits,cards,font,notices,app]=await Promise.all([
   raw('shell.html'),raw('style.css'),Promise.all(actors.map(pack)),pack('park'),
   readFile('.build/maps/april.jpg','base64'),
   readFile('.build/portraits.png','base64'),
+  readFile('.build/cards.webp','base64'),
   readFile('node_modules/@fontsource/barlow-condensed/files/barlow-condensed-latin-900-italic.woff2','base64'),
   Promise.all(['three','ws','@fontsource/barlow-condensed'].map(async lib=>lib+'\n'+await raw(`node_modules/${lib}/LICENSE`))),
   build({entryPoints:['game.mjs'],bundle:true,minify:true,write:false,format:'iife',target:'es2022',legalComments:'inline'}),
@@ -25,7 +26,7 @@ const [html,css,cast,park,sky,portraits,font,notices,app]=await Promise.all([
 const data=[['park',park],...actors.map((id,i)=>[id,cast[i]]),['sky',sky]]
   .map(([id,s])=>`<script id="${id}" type="application/octet-stream">${s}</script>`).join('\n');
 const client=app.outputFiles[0].text.replaceAll(/<\/script/gi,'<\\/script');
-const game=html.replace('/* CSS */',()=>css.replace('FONT_DATA',font).replace('CAST_DATA',portraits))
+const game=html.replace('/* CSS */',()=>css.replace('FONT_DATA',font).replace('CAST_DATA',portraits).replace('CARDS_DATA',cards))
   .replace('<!-- DATA -->',()=>data).replace('/* PLAY */',()=>client)
   .replace('</body>',()=>`<script type="text/plain" id="licenses">${notices.join('\n\n')}</script>\n</body>`);
 if(game.includes('FONT_DATA')||!game.includes('id="park"'))throw new Error('Game bundle incomplete');
