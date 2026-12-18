@@ -541,10 +541,11 @@ export async function makeView(canvas,map,progress,hosted) {
   scene.fog=new T.FogExp2(0xd6e2dd,.0096);
   const hemi=new T.HemisphereLight(0xf1f6ff,0xdbcdb2,1.88);
   const sun=new T.DirectionalLight(0xffedcd,2.33);
-  sun.position.set(12,52,-7);
-  sun.target.position.set(-1,0,-1);
+  const centerX=(map.bounds[0]+map.bounds[2])/2;
+  sun.position.set(centerX+19.5,78,-10);
+  sun.target.position.set(centerX,0,-1);
   sun.castShadow=true;
-  Object.assign(sun.shadow.camera,{near:1,far:116,left:-72,right:72,top:63,bottom:-63});
+  Object.assign(sun.shadow.camera,{near:1,far:138,left:-92,right:92,top:113,bottom:-113});
   sun.shadow.mapSize.set(2048,2048);
   sun.shadow.normalBias=.031;
   sun.shadow.bias=-.00019;

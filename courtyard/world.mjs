@@ -1,5 +1,5 @@
 // Coordinates are shared with Blender: x/y on the ground, z above it. Angles in radians.
-export const PROTOCOL = 9;
+export const PROTOCOL = 10;
 export const CHAT_LIMIT = 160;
 export const CHARACTERS = ['Earl','Victor','Noa','Rafi'];
 export const CAPACITY = CHARACTERS.length;
@@ -46,8 +46,8 @@ const slots = [
   [-12.1, -3.75, 1.71, 1.38], [-19.7, 2.4, 1.41, 2.41], [-24.2, -4.5, 1.17, 1.19],
   [-16, 9.5, 1.5, 1.23], [-6.96, -10.27, 1.26, 1.88],
   [17.55, 9.81, 1.57, .93], [8.1, 5.16, 1.27, .68],
-  [-39,-4.7,1.58,1.19], [-27.7,28.2,1.53,2.03], [12.6,28.4,1.46,2.55],
-  [37.4,10.3,1.55,1.7], [29.75,-28.7,1.36,1.92], [-8.7,-28.1,1.58,2.65],
+  [-54,14.7,1.58,1.19], [-27.7,28.2,1.53,2.03], [12.6,28.4,1.46,2.55],
+  [57.4,10.3,1.55,1.7], [29.75,-28.7,1.36,1.92], [-8.7,-28.1,1.58,2.65],
 ];
 export const TARGET_COUNT = 10;
 export const SHIELDS = 4;
@@ -59,7 +59,7 @@ const sites={
     sniper:[[7.05,-4.55],[-10,7],[39,-13],[-52,24],[44,-42]],
     bazooka:[[10.4,-9.5],[21.3,6.7],[-37,6],[-24,-36],[30,37]],
     health:[[0,1],[18,0],[-29,0],[14,-41],[53,-8],[-24,39]],
-    trap:[[2.2,-13.3],[-38,-15],[-15,-40],[-54,-20],[-46,39]],
+    trap:[[2.2,-13.3],[-38,-15],[-15,-40],[-54,-16],[-46,39]],
     ammo:[[6,-12],[1.8,-17],[16,-8.4],[23,11.8],[-5,5],[-50,-14],[-51,15],[7,38],[-35,-40],[0,-41.9],[29,-42],[54,15]],
     boom:[[1.8,-28],[4,7],[-23,-5],[53,0],[-35,38],[51,-31]]
   },
@@ -658,9 +658,10 @@ export function target(world,p,touch=false) {
 }
 
 const standardCar={width:1.9,length:4.44,height:1.54,front:[.8,1.36],rear:[.8,-1.36]};
-function parkedCar([x,y,yaw,model=standardCar]) {
-  return {...orient([x,y,model.width/2,model.length/2,-yaw,model.height,0]),model,
-    yaw,z:0,tilt:0,bank:0,speed:0,steer:0,travel:0,hp:CAR_HP,returnAt:0};
+function parkedCar(level,[x,y,yaw,model=standardCar]) {
+  const z=elevation(level,x,y);
+  return {...orient([x,y,model.width/2,model.length/2,-yaw,z+model.height,z]),model,
+    yaw,z,tilt:0,bank:0,speed:0,steer:0,travel:0,hp:CAR_HP,returnAt:0};
 }
 
 // Keep car indices stable for the rigs and drivers, but remove destroyed boxes from all traces.
@@ -674,7 +675,7 @@ export function carCondition(world,car,hp,returnAt) {
 function returnCars(world) {
   for(const [id,car] of world.cars.entries()) {
     if(!car.returnAt||world.time<car.returnAt)continue;
-    const bay=parkedCar(world.level.parking[id]);
+    const bay=parkedCar(world.level,world.level.parking[id]);
     if(world.players.some(p=>p.zone==='park' && !p.respawnAt && overlapsCircle(bay,p.x,p.y,.55)) ||
        world.cars.some(other=>other.hp && overlapsBox(bay,other)))continue;
     carCondition(world,car,CAR_HP,0);
@@ -783,6 +784,8 @@ function interact(world,p,input,events) {
     if(index<0)return changeArea(world,p,input);
     const {x,y,z,yaw}=world.cars[index];
     Object.assign(p,position('park',x,y,z,yaw,-.32),{car:index});
+    // Look under low carports rather than starting the chase camera inside the roof.
+    if(viewpoint(world.level,p).dist<3)p.pitch=-.08;
   }
   Object.assign(input,emptyInput(p.yaw,p.pitch));
 }
@@ -1044,7 +1047,7 @@ function triggerTraps(world,events) {
 }
 
 export function createWorld(level,mode='coop') {
-  const cars=level.parking.map(parkedCar);
+  const cars=level.parking.map(bay=>parkedCar(level,bay));
   // Never append moving obstacles to the level shared by all rooms.
   const map={...level,cars,blocks:level.blocks.concat(cars)};
   return {level:map,mode,cars,players:[],bots:[],flights:[],itemTimes:[],traps:[],booms:[],missiles:[],
@@ -1065,7 +1068,7 @@ export function addPlayer(world,id,name) {
 export function restart(world) {
   world.cars.forEach((c,i)=>{
     carCondition(world,c,CAR_HP,0);
-    Object.assign(c,parkedCar(world.level.parking[i]));
+    Object.assign(c,parkedCar(world.level,world.level.parking[i]));
   });
   world.bots=world.mode==='coop'||world.mode==='solo'?slots.map((_,id)=>({id,tagged:false})):[];
   world.flights=world.level.pigeons.map(()=>-1);

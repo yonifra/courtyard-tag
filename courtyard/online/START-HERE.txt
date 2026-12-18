@@ -1,6 +1,6 @@
 GIBOREI ISRAEL / COURTYARD TAG - ONLINE
 
-Multiplayer (protocol 9). The server supplies default character names
+Multiplayer (protocol 10). The server supplies default character names
 and relays room chat. Deploy the matching Railway server and Vercel
 client between matches. Refresh open tabs afterward.
 For a Git-linked website, use the repository settings in courtyard/BUILD.txt

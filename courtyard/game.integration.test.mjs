@@ -238,9 +238,13 @@ test('a continuous street lap reaches every corner and returns without a telepor
   const p=addPlayer(createWorld(level),'runner','Earl');
   const input={...emptyInput(),forward:1,run:true};
   let fastest=0,highest=0;
-  for(const [x,y] of [[.5,-9.85],[.5,-28],[38,-28],[38,28],[-39,28],[-39,-28],[.5,-28],[.5,-10]]) {
-    const dx=()=>x*level.scale-p.x,dy=()=>y*level.scale-p.y;
-    for(let frame=0;frame<16/STEP && Math.hypot(dx(),dy())>.29;frame++) {
+  const [[,north],[,south],[west],[east]]=ground.streets;
+  const gate=.5*level.scale;
+  for(const [x,y] of [[gate,-9.85*level.scale],[gate,south],[east,south],[east,north],
+                       [west,north],[west,south],[gate,south],[gate,-10*level.scale]]) {
+    const dx=()=>x-p.x,dy=()=>y-p.y;
+    const limit=Math.hypot(dx(),dy())/RUN_SPEED+2;
+    for(let frame=0;frame<limit/STEP && Math.hypot(dx(),dy())>.29;frame++) {
       input.yaw=Math.atan2(dx(),dy());
       move(level,p,input,STEP);
       fastest=Math.max(p.speed,fastest);
@@ -265,12 +269,17 @@ test('named street cars use the same parking slots and wheel pivots in the scene
   const {cars}=createWorld(level);
   const roots=nodes.filter(n=>n.extras?.carIndex!==undefined);
   assert.equal(roots.length,cars.length);
+  assert.ok(cars.some(car=>car.z>.9),'The upper parking court should have playable cars');
+  for(const root of roots) {
+    const {x,y,z}=cars[root.extras.carIndex];
+    const [east,up,south]=root.translation;
+    assert.ok(Math.hypot(east-x,up-z-.008,south+y)<.001,`Misaligned bay: ${root.name}`);
+  }
   for(const name of ['1985 Citroën BX','1988 SEAT Málaga','Peugeot 206','1999 Hyundai Accent']) {
     const [root,...duplicates]=roots.filter(n=>n.extras.model===name);
     assert.ok(root && !duplicates.length,`Expected one ${name}`);
-    const {model,x,y}=cars[root.extras.carIndex];
+    const {model}=cars[root.extras.carIndex];
     assert.equal(model.name,name);
-    assert.ok(Math.hypot(root.translation[0]-x,root.translation[2]+y)<.001);
     const parts=root.children.map(i=>nodes[i]);
     for(const axle of ['front','rear'])for(const side of [-1,1]) {
       const wheel=parts.find(n=>n.extras.piece===axle+(side<0?'Left':'Right'));
@@ -292,9 +301,11 @@ test('street cars move independently of their parking spaces and reset between r
   const i=emptyInput(),inputs=new Map([[p.id,i]]);
   const drive=(frames,held)=>{Object.assign(i,held);for(let j=0;j<frames;j++)tick(w,inputs);};
   const parking=structuredClone(snapshot(w).cars);
-  assert.equal(parking?.length,8,'Every parked car should be playable');
+  assert.equal(parking.length,ground.cars.length,'Every parked car should be playable');
   for (const [index,{x,y,yaw}] of parking.entries()) {
-    Object.assign(p,{x:x+1.57*Math.cos(yaw),y:y-1.57*Math.sin(yaw),z:0});
+    const z=elevation(level,x,y);
+    assert.equal(w.cars[index].bottom,z);
+    Object.assign(p,{x:x+1.57*Math.cos(yaw),y:y-1.57*Math.sin(yaw),z});
     drive(1,{use:true});
     assert.equal(p.car,index);
     assert.ok(viewpoint(w.level,p).dist>3,'The camera must clear the roof');

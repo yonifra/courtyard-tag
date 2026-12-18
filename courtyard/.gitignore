@@ -14,3 +14,5 @@ __pycache__/
 !.build/maps/
 .build/maps/*
 !.build/maps/april.jpg
+!.build/maps/shop.jpg
+!.build/maps/dogs.jpg

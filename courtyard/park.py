@@ -33,7 +33,8 @@ zero=V((0,0,0))
 wind=V((.96,.34,0))
 PLAN_SCALE=1.4
 unit=PLAN_SCALE
-nav={'blocks':[], 'surfaces':[], 'bounds':[v*PLAN_SCALE for v in (-45,-36,43.5,36)],
+WEST,EAST=-74,58
+nav={'blocks':[], 'surfaces':[], 'bounds':[v*PLAN_SCALE for v in (WEST-6,-36,EAST+5.5,36)],
      'scale':PLAN_SCALE,'pigeons':[],'doors':[],'streets':[],'pads':[],'cars':[]}
 
 
@@ -96,7 +97,7 @@ def material(key):
     tint.location=(-650,300)
     tint.layer_name='Patina'
     color=tint.outputs[0]
-    if key in pitch or key in leaf_maps or key in ('lettering','memorial'):
+    if key in pitch or key in leaf_maps or key in ('lettering','memorial','shop','dogs'):
         img=n.new("ShaderNodeTexImage")
         img.image=image(key)
         img.location=(-850,10)
@@ -405,7 +406,7 @@ def hill(x,y):
 
 def land():
     with part(base,'Soil / foundations'):
-        box((0,0,-.193),(129,126,.31),'D3D0BD','loam')
+        box((-8,0,-.193),(185,126,.31),'D3D0BD','loam')
         path=outline([(98,656),(620,633),(620,888),(678,888),(674,631),
                       (1191,609),(1188,552),(1014,552),(975,512),(960,54),
                       (875,54),(884,257),(797,270),(441,262),(106,250)])
@@ -414,16 +415,12 @@ def land():
         curb(plaza,sz=.083)
         curb(lawn)
         for poly in [path[:3],path[3:5]+[plan(772,627)],outline([(822,624),(1190,609)]),
-                     path[6:10],path[10:15],path[14:]+path[:1]]:
+                     path[6:10],path[10:15],path[14:]]:
             curb(poly,False)
         flat([(-.37,-11.73),(2.1,-11.7),(2.35,-10.55),(1.14,-9.34),(.42,-9.37),(-.15,-10.02)],
              .009,'BDBCB8','aggregate')
         # Walking boundaries along planted verges, not structural walls.
-        block(-33.16,1.13,.51,22,1.5,brush=True)
         block(-33.16,-14.56,.51,2.62,1.5,brush=True)
-        block(-10.29,12.55,49.21,.31,1.64,brush=True)
-        block(-1.53,-18.19,.19,12.42,1.7,brush=True)
-        block(2.46,-18.1,.19,12.2,1.7,brush=True)
         block(14.87,18.51,.24,12.77,1.42,brush=True)
         block(21.3,12.89,.22,22.4,1.45,brush=True)
         block(23.9,-6.25,7.47,.11,1.18,brush=True)
@@ -593,6 +590,8 @@ def run():
     furnish()
     apartments()
     street_circuit()
+    parking()
+    playgrounds()
     deliver()
 
 
@@ -680,7 +679,7 @@ def balcony(x,z,w,style,busy):
                 choice(['616D76','E2D9CA','DCCAB7','667C94','A7958C']))
 
 
-def apartment(name,pos,yaw,width,depth,floors,style,steps_at=False,far=False):
+def apartment(name,pos,yaw,width,depth,floors,style,far=False):
     with part(horizon if far else homes,name),frame((*pos,0),yaw):
         color=choice(['D7CBA9','E9E2C9','D6BA94']) if style==2 else choice(['F3EEDD','EEE9DE','E7DECE','FBF5DA'])
         lh=2.97
@@ -781,49 +780,203 @@ def apartment(name,pos,yaw,width,depth,floors,style,steps_at=False,far=False):
                 (X,V((0,.86,.51)),V((0,-.51,.86))))
         pipe((2.6,4,roof),(2.6,4,roof+2.38),.019,'6C6558','iron',5)
         for i in range(3):box((2.6,4,roof+2.34-.246*i),(1.5-.27*i,.036,.03),'635F55','iron')
-        if steps_at:
-            box((0,-.31,2.42),(6.1,1.28,.51),'B4AC9D','lime')
-            box((0,.63,1.5),(2.35,.086,1.89),'374441','glazing')
-            for k in (-1,0,1):
-                box((1.13*k,.57,1.52),(.076,.083,1.89),'B9B4A3','aluminium')
-            box((0,-.993,2.46),(.355,.038,.25),'197F89')
-            beam((-.078,-1.019,2.533),(.065,-1.019,2.533),.024,.024,'E8EFED')
-            beam((.065,-1.019,2.533),(-.024,-1.019,2.377),.024,.024,'E8EFED')
-            for k in [-1,1]:
-                box((k*2.42,-.374,1.182),(.36,.53,2.267),plaster,'lime')
-            steps(0,-3.72,2.63,4,.34,.157)
-            box((0,-1.18,.274),(4.97,2.36,.712),'DED9C5','lime')
-            ground_rect(0,-1.18,4.97,2.36,.632)
-            for k in [-1,1]:
-                rail((k*1.31,-3.794,.109),(k*1.31,-2.365,.63),.94,2,width=.046)
-                rail((k*1.31,-2.365,.63),(k*1.31,-.66,.63),.94,2,width=.046)
-                block(k*1.31,-2.196,.096,3.1,1.522)
-                box((k*1.45,-2.174,.36),(.25,2.67,.933),'E0C7AB','lime')
-                block(k*1.45,-2.17,.253,2.68,.83)
-            box((0,-4.78,.009),(2.46,2.12,.044),'EFEADD','aggregate')
+
+
+def garden_steps():
+    box((0,-.31,2.62),(6.1,1.28,.31),'B4AC9D','lime')
+    steps(0,-3.72,2.63,4,.34,.157)
+    box((0,-1.18,.274),(4.97,2.36,.712),'DED9C5','lime')
+    ground_rect(0,-1.18,4.97,2.36,.632)
+    for k in [-1,1]:
+        rail((k*1.31,-3.794,.109),(k*1.31,-2.365,.63),.94,2,width=.046)
+        rail((k*1.31,-2.365,.63),(k*1.31,-.66,.63),.94,2,width=.046)
+        block(k*1.31,-2.196,.096,3.1,1.522)
+        box((k*1.45,-2.174,.36),(.25,2.67,.933),'E0C7AB','lime')
+        block(k*1.45,-2.17,.253,2.68,.83)
+    box((0,-4.78,.009),(2.46,2.12,.044),'EFEADD','aggregate')
+
+
+def kindergarten(number,x,w):
+    with part(homes,f'Kindergarten {number} / screened yard'),frame((x,12.54,0)):
+        box((0,3.22,1.73),(w-.74,3.94,3.64),'E5E2CF','lime')
+        box((0,3.22,3.58),(w-.52,4.16,.23),'CBC9B8','lime')
+        block(0,3.22,w-.74,3.94,3.7)
+        with frame((0,1.25,0)):
+            for i in range(5):
+                window((i-2)*w*.174,1.82,w*.135,1.37,.16,True)
+            for side in (-1,1):
+                condenser(side*w*.31,4.06)
+                box((side*w*.24,-.47,2.87),(w*.4,1.19,.09),'228C78','green enamel',
+                    (X,V((0,.92,.392)),V((0,-.392,.92))))
+        gate=-w*.21
+        for a,b in [(-w/2,gate-.83),(gate-.83,gate+.83),(gate+.83,w/2)]:
+            count=ceil((b-a)/1.58)
+            for i in range(count):
+                r=a+(b-a)*i/count
+                s=a+(b-a)*(i+1)/count
+                box(((r+s)/2,0,1.26),(s-r,.052,2.36),vary('368C67',u(.82,1.17)),'green enamel')
+                box((r,-.046,1.28),(.055,.075,2.61),'485D53','iron')
+                for j in range(1,9):
+                    box((r+(s-r)*j/9,-.035,1.33),(.012,.014,2.29),'327958')
+            for z in (.53,1.28,2.41):
+                box(((a+b)/2,-.06,z),(b-a,.05,.039),'768877','iron')
+        block(0,0,w,.12,2.55)
+        for side in (-1,1):
+            box((side*w/2,2.59,1.23),(.098,5.18,2.46),'347959')
+            block(side*w/2,2.59,.1,5.18,2.46)
+            rail((gate+side*.78,-1.22,0),(gate+side*.78,0,.53),.9,2,'A2AAA0')
+            block(gate+side*.78,-.61,.07,1.22,1.42)
+        steps(gate,-1.2,1.54,3,.4,.175)
+        box((gate,-.09,1.5),(.045,.05,1.93),'D8DCBD','iron')
+        flag(-w*.4,.95,4.62)
+        pipe((-w*.4,.95,3.3),(-w*.4,.95,4.64),.023,'747D75')
+
+
+def shutter_band(x,z,w,dark=False):
+    # Sliding panels with a few open sections behind the narrow iron guard.
+    count=round(w/.79)
+    box((x,-.063,z+1.51),(w,.14,1.96),'39494E','glazing')
+    for i in range(count):
+        cx=x-w/2+(i+.5)*w/count
+        shade=choice(shutters)
+        box((cx-w/count/2,-.172,z+1.51),(.034,.062,2.01),shade,'aluminium')
+        if R.random()<.18:continue
+        height=choice([.7,1.33,1.91,1.91])
+        box((cx,-.154,z+2.46-height/2),(w/count-.043,.041,height),shade)
+        for j in range(int(height/.15)):
+            box((cx,-.186,z+2.39-j*.15),(w/count-.05,.021,.022),'A19F94')
+    color='3B4141' if dark else 'EEECE0'
+    for h in (.47,1.04):
+        box((x,-.34,z+h),(w,.038,.034),color,'iron')
+    for j in range(ceil(w/.23)+1):
+        box((x-w/2+j*w/ceil(w/.23),-.34,z+.75),(.018,.021,.56),color,'iron')
+
+
+def residential_face(number,w,floors,rear):
+    for level in range(floors):
+        z=.12+level*2.97
+        if number in (13,15):
+            for s in (-1,1):
+                shutter_band(s*w*.239,z,w*.45,True)
+                condenser(s*(.64+level%2*.39),z+.48)
+            if level==1:
+                flag(2.04,-.4,z+1.04,.56,.79)
+        elif number==11:
+            for s in (-1,1):
+                x=s*w*.181
+                balcony(x,z,w*.346,1,(level+s)%3==0)
+                window(x,z+1.32,w*.273,2.23,choice([.04,.48,.98]),level==0)
+                condenser(s*w*.305,z+.69)
+                window(s*w*.426,z+1.49,.88,1.16,.78)
+            if level==floors-1:
+                for i in range(-3,4):
+                    box((i*w*.118,-1.04,z+1.38),(.12,.15,2.8),'E8E5DA','lime')
+                box((0,-1.04,z+2.71),(w*.73,.18,.29),'DEDAC8','lime')
+        elif number==9:
+            for s in (-1,1):
+                x=s*(w/2-.94)
+                box((x,-.34,z+1.38),(1.56,.78,2.98),'D6C2A4','lime')
+                with frame((x,-.73,0)):
+                    window(0,z+1.51,1.24,1.57,.53,level==0)
+                    box((0,-.19,z+.39),(1.91,.58,.78),'E3DDCC','lime')
+                condenser(x-s*1.4,z+.64)
+            shutter_band(0,z,w*.46)
+            box((0,-.29,z+.31),(w*.48,.62,.62),'F1EDE0','lime')
+        elif number==3 and rear:
+            for i in range(-2,3):
+                window(i*w*.17,z+1.63,.83,1.03,.22)
+        else:
+            for s in (-1,1):
+                x=s*w*.213
+                window(x,z+1.32,w*.249,2.05,choice([.1,.32,.75]),level==0)
+                balcony(x,z,w*.334,0,(level+number)%3==0)
+                if s==1:condenser(x+2.1,z+.78)
+
+
+def residence(number,x,y,w,depth,floors,color):
+    with part(homes,f'Building {number} / pilotis and flats'),frame((x,y,0),pi):
+        high=number in (13,15)
+        slab=3.68 if high else 2.82
+        top=slab+floors*2.97
+        box((0,depth/2,(top+slab)/2),(w,depth,top-slab),color,'lime')
+        box((0,depth/2,slab-.09),(w+.06,depth+.08,.2),'DCD8CA','lime')
+        block(0,depth/2,w,depth,top,slab-.19)
+        for row in (.36,depth-2.19):
+            for i in range(6):
+                cx=(i/5-.5)*(w-.66)
+                box((cx,row,slab/2),(.34,.49,slab),color,'lime')
+                block(cx,row,.34,.49,slab)
+        box((0,depth*.49,slab/2),(3.3,2.16,slab),'BBA98F','lime')
+        block(0,depth*.49,3.3,2.16,slab)
+        with frame((0,depth*.49-1.08,0),rigid=True):
+            box((0,-.045,1.15),(2.97,.09,2.3),'344142','glazing')
+            for dx in (-1.46,0,1.46):
+                box((dx,-.118,1.15),(.055,.08,2.3),'ACADA6','aluminium')
+            for i in range(3):
+                for j in range(5):
+                    box((.31+.36*i,-.136,.85+j*.219),(.34,.1,.204),'43423D','iron')
+                    box((.31+.36*i,-.191,.89+j*.219),(.17,.012,.031),'DCD8BB')
+        if number==9:garden_steps()
+        with frame((0,0,slab)):
+            residential_face(number,w,floors,False)
+            with frame((0,depth,0),pi):
+                residential_face(number,w,floors,True)
+            for s in (-1,1):
+                with frame((s*w/2,depth/2,0),s*pi/2):
+                    for level in range(floors):
+                        z=level*2.97
+                        for k in (-1,1):
+                            dx=k*depth*.29
+                            window(dx,z+1.56,1.36,1.29,.57,level==0)
+                            if number==11:
+                                for a in (-1,1):
+                                    box((dx+a*.93,-.39,z+1.48),(.14,.81,2.97),color,'lime')
+                                for j in range(3):
+                                    box((dx,-.76,z+.13+j*.32),(1.84,.14,.169),'BDB5A6','lime')
+                            if number==3 and s==1:balcony(dx,z+.09,2.6,0,True)
+                        condenser(.08,z+.85)
+                    pipe((-.62,-.11,0),(-.62,-.11,top-slab),.048,'CECABA','lime')
+        for side in (-1,1):
+            with frame((0,0 if side<0 else depth,slab),0 if side<0 else pi):
+                with frame((w/2-.41,-.086,.39),rigid=True):
+                    box(zero,(.37,.046,.31),'157A7B','green enamel')
+                    car_text(str(number),(0,-.028,0),.23 if number>9 else .125,.21,'F8F6E9')
+                pipe((0,-.13,0),(0,-.13,top-slab),.055,'C3BCAB','lime')
+        box((0,depth/2,top+.08),(w+.12,depth+.16,.17),'E3DCCE','lime')
+        if number==11:
+            box((0,depth/2,top+1.34),(w*.83,depth-.98,2.68),color,'lime')
+            with frame((0,.49,top)):
+                for dx in (-4.6,-2.9,2.9,4.6):window(dx,1.18,1.13,1.34,.68)
+                box((0,-.11,1.98),(4.32,.25,1.23),'D8D1B6','lime')
+                for s in (-1,1):
+                    a,b=s*2.12,s*w*.418
+                    geo([(a,0,2.65),(b,0,2.65),(a,0,3.53)],[(0,1,2)],color,'lime')
+        else:
+            box((0,depth*.58,top+.72),(w*.42,depth*.48,1.4),color,'lime')
+            rail((-w/2,.12,top+.13),(w/2,.12,top+.13),.66,2,'525658')
+        for dx in (-1.76,1.76):
+            roof=top+(2.68 if number==11 else 1.42)
+            pipe((dx,depth*.55,roof),(dx,depth*.55,roof+1.08),.29,'EEECE3','lime',10)
+            box((dx,depth*.55-1,roof+.44),(.92,1.41,.08),'405160','glazing',
+                (X,V((0,.86,.51)),V((0,-.51,.86))))
 
 
 def architecture():
-    with part(homes,'Kindergarten | exterior'),frame((*plan(254,233),0)):
-        w,d=12.65,10.21
-        box((0,d/2,1.63),(w,d,3.42),'E9DCC5','lime')
-        box((0,d/2,3.44),(w+.2,d+.2,.24),'DCD3BF','lime')
-        box((0,d/2,3.59),(w-.74,d-.74,.097),'CABFA7','lime')
-        block(0,d/2,w,d,3.68)
-        for i in range(5):
-            x=(i-2)*2.416
-            window(x,1.816,1.74,1.27,.16)
-            box((x,-.35,2.69),(2.09,.73,.127),'659B85','green enamel')
-    apartment('North 1 | cream gable',plan(496,241),0,14.81,10.1,4,1)
-    apartment('North 2 | ochre balconies',plan(749,237),0,11.56,10.28,5,2)
-    apartment('South 1 | shutters',plan(287,667),pi+.037,11.64,10.1,5,0)
-    apartment('South 2 | long balconies',plan(509,661),pi+.037,11.6,10.2,4,1)
-    apartment('07 | Garden steps',plan(798,667),pi,11.65,10.16,4,0,True)
-    apartment('South 4 | sand',plan(1004,647),pi+.037,11.59,10.37,5,2)
+    kindergarten(2,-23,17.2)
+    kindergarten(1,3.35,21.2)
+    apartment('Behind kindergarten 2',(-23,19.18),0,16.6,5.35,4,2)
+    apartment('Behind kindergarten 1',(3.35,19.18),0,18.8,5.35,5,0)
+    residence(15,-46,-14.8,15,6.4,4,'D5B08B')
+    residence(13,-27,-14.65,12.6,6.55,4,'D4B893')
+    residence(11,-10.19,-14.32,16.2,6.25,4,'F3EEE4')
+    residence(9,9.875,-13.9375,13.6,6.44,5,'DEC5A4')
+    residence(7,23.26,-13.46,11.45,6.91,5,'D5C4AA')
+    residence(5,35.24,-13.16,10.65,7.12,6,'F1F0E9')
+    residence(3,46.85,-12.78,10.72,7.49,6,'F9F5EC')
     for name,cx,cy in [('Distant court',-37,39),('Across the road',-8,40),
-                       ('Ochre skyline',32,40),('Western skyline',-56,-29)]:
+                       ('Ochre skyline',32,40),('Western skyline',-61,40)]:
         apartment(name,(cx,cy),0,18.3,10,5,2,far=True)
-    apartment('Beyond the pavilion',(42.32,9.4),-pi/2,17.6,10.8,6,2,far=True)
+    apartment('Beyond the pavilion',(47.32,9.4),-pi/2,17.6,5.8,6,2,far=True)
 
 
 def rubble_wall(a,b,h=.58):
@@ -890,9 +1043,9 @@ def wheel(root,side,end,spokes):
         disc(.151,.154,.034,'303741')
 
 
-def car_root(x,y,angle,name,**model):
+def car_root(x,y,angle,name,*,height_above_ground=0,**model):
     index=len(nav['cars'])
-    home=world((x,y,.008))
+    home=world((x,y,height_above_ground+.008))
     nav['cars'].append([round(home.x,5),round(home.y,5),-angle])
     root=bpy.data.objects.new(name+f' {index+1:02}',None)
     circuit.objects.link(root)
@@ -907,8 +1060,8 @@ def car_root(x,y,angle,name,**model):
     return root
 
 
-def car(x,y,angle,shade,wagon=False):
-    root=car_root(x,y,angle,'Estate' if wagon else 'Fastback')
+def car(x,y,angle,shade,wagon=False,*,height=0):
+    root=car_root(x,y,angle,'Estate' if wagon else 'Fastback',height_above_ground=height)
     trim='202730'
     alloy='C1CCCE'
     roof=1.544 if wagon else 1.436
@@ -1763,24 +1916,120 @@ def accent1999(x,y,angle):
         road_wheel(root,s,False,rear,tyre,'accent')
 
 
+def parking():
+    with part(garden,'Upper court / 15 and 13'):
+        box((-36.5,-21.8,.46),(35,5.4,1.04),'999895','aggregate')
+        ground_rect(-36.5,-21.8,35,5.4,.98)
+        with frame((-36.5,-18.1,0),pi):
+            ramp(0,0,35,2,0,.98,'B5AEA2')
+        with frame((-57,-21.8,0),-pi/2):
+            ramp(0,0,5.4,6,0,.98,'999895')
+        rubble_wall((-54,-24.44),(-19,-24.44),1.09)
+        rubble_wall((-19,-24.44),(-19,-19.1),1.08)
+        for x in (-50.3,-47.43,-44.57,-41.7,-30.58,-28.19,-25.81,-23.42):
+            box((x,-20.88,.987),(.055,3.35,.012),'D6D2C1')
+        hedge((-52,-24.06),(-20,-24.06),1.24,.66,.98)
+        hedge((-38.08,-20.98),(-38.08,-17.61),1.5,.96,.91)
+        for x in (-52,-37.1):
+            with frame((x,-23.48,.98),rigid=True):
+                box((0,0,.53),(.66,.69,1.03),'DE641F')
+                box((0,0,1.09),(.75,.75,.1),'F78423')
+                block(0,0,.71,.72,1.14)
+    with part(garden,'Building 11 / garden and covered bays'):
+        box((-12.61,-22.42,.012),(10.56,4.62,.12),'B4BC84','lawn')
+        rubble_wall((-17.97,-23.97),(-7.24,-23.97),.67)
+        rubble_wall((-7.24,-23.97),(-7.24,-20.25),.58)
+        hedge((-17.66,-23.76),(-7.52,-23.76),1.33,.65)
+        hedge((-17.75,-23.98),(-17.75,-20.42),1.45,.69)
+        for x in (-16.32,-9.7):
+            pipe((x,-21,.04),(x,-21,.78),.042,'345449','iron')
+            oval((x,-21,.87),(.12,.12,.16),'F1EBD7')
+        box((-4.67,-21.78,-.05),(4.93,5.8,.14),'A8A59D','aggregate')
+        for x in (-5.95,-3.53):
+            for side in (-1,1):
+                a=(x+side*1.1,-20.36,0)
+                b=(x+side*1.1,-21.09,2.47)
+                pipe(a,b,.055,'676D6A','iron')
+                block(a[0],a[1]-.35,.1,.85,2.49)
+                beam(b,(b[0],-22.95,2.3),.076,.094,'727772')
+            box((x,-21.73,2.43),(2.37,2.87,.094),'A9A699','lime',
+                (X,V((0,.996,.09)),V((0,-.09,.996))))
+            box((x,-23.15,2.21),(2.37,.08,.29),'948E82','lime')
+            block(x,-21.73,2.37,2.87,2.61,2.06)
+        for x,y in [(-16.41,-22.85),(-11.43,-22.04),(-6.96,-23.56)]:
+            tree(x,y,8.1,4.34,round(250+x),True,True)
+    with part(garden,'Shared parking / stone verge and entry lane'):
+        box((25.52,-21.33,-.062),(54.8,6.7,.15),'8B8B88','aggregate')
+        box((45.9,-22.76,.022),(15.8,3.36,.014),'969999','brick')
+        for x in range(4,39,2):
+            box((x,-20.48,.025),(.044,3.27,.014),'DCD9CB')
+        for a,b in [(3,7),(13,19),(24,29),(34,38)]:
+            rubble_wall((a,-24.31),(b,-24.31),.69)
+        for y in (-20.81,-24.32):
+            for i in range(8):
+                with frame((39.23+i*1.78,y,.022),rigid=True):
+                    if y>-22:
+                        pipe((0,0,0),(0,0,.81),.133,'E3DFD2','lime',10,.098)
+                        oval((0,0,.806),(.098,.098,.106),'E3DFD2','lime')
+                        block(0,0,.28,.28,.91,radius=True)
+                    else:
+                        oval((0,0,0),(.34,.34,.25),'BFB9A9','lime')
+                        block(0,0,.64,.64,.25,radius=True)
+        with frame((38.29,-20.93,0),rigid=True):
+            box((0,0,.54),(.38,.48,1.08),'BB3935')
+            block(0,0,.38,.48,1.09)
+            beam((0,0,.97),(0,-1.36,3.86),.103,.14,'FFFFFF')
+            for j in range(4):
+                p=V((0,0,.97))+V((0,-.34,.7225))*j
+                beam(p,p+V((0,-.16,.34)),.109,.146,'CA3830')
+        for x,y in [(8,-23.94),(18,-23.96),(28.74,-23.97),(37.61,-24.1)]:
+            tree(x,y,9.2,4.8,round(270+x),True,True)
+        lamp(15.1,-24.04)
+        lamp(35.29,-24.02)
+    with part(homes,'Corner computer shop / folding grille'),frame((49.42,-20.3,0),rigid=True):
+        box((0,1.91,1.31),(5.12,3.89,2.69),'C6A37D','lime')
+        block(0,1.91,5.12,3.89,2.65)
+        box((.41,-.071,1.04),(3.79,.14,2.06),'535854','glazing')
+        box((-.95,-.153,1.04),(1.1,.035,2.06),'D5C9B4')
+        for i in range(25):
+            x=-1.46+.155*i
+            box((x,-.187,1.023),(.014,.018,2.04),'E7DCC5','iron')
+            if i<24:
+                for z in (.32,1,1.69):
+                    for s in (-1,1):
+                        beam((x,-.2,z-s*.102),(x+.155,-.2,z+s*.102),.015,.014,'EBE3D4')
+        box((.37,-.17,2.32),(4.22,.26,.84),'E2DFD9')
+        decal((.37,-.31,2.32),X*4.14,Z*.82,'shop')
+        condenser(-2.02,1.63)
+    # Nose out, leaving the through lane and the garden walk between 11 and 9 open.
+    for x,y,shade,wagon in [
+            (-48.87,-20.9,'F4F3ED',False),(-43.13,-20.9,'435C74',True),
+            (-29.39,-20.9,'ECEBE3',False),(-24.61,-20.9,'243B60',False),
+            (-5.95,-21.3,'A9ADB1',True),(-3.53,-21.3,'EEEDE8',False),
+            (5,-20.48,'282E38',True),(13,-20.48,'EFEFE9',False),
+            (17,-20.48,'ABB7BF',False),(21,-20.48,'E8E5E0',True),
+            (25,-20.48,'2C536D',False),(31,-20.48,'EFEFE9',False),
+            (35,-20.48,'374A60',True)]:
+        car(x,y,pi,shade,wagon,height=.98 if x<-19 else 0)
+
+
 def streets():
     with part(garden,'Limestone / retaining walls'):
-        for x1,x2,y in [(-30.2,-16.52,-13.51),(-15.1,-1.42,-12.94),
-                        (2.55,8.26,-11.816),(11.46,28.5,-11.49)]:
+        for x1,x2,y in [(-32,-29,-13.51),(-25,-20,-13.51),(-17.8,-12.2,-12.94),
+                        (-8.2,-2.1,-12.94),(2.55,8.26,-11.816),(11.46,21.3,-11.49),
+                        (25.2,33.24,-11.49),(37.24,43,-11.49)]:
             rubble_wall((x2,y),(x1,y),.612)
+        rubble_wall((2.56,-19.6),(2.56,-11.88),.74)
+        rubble_wall((-1.89,-13),(-1.89,-21.64),.68)
         for x,y,w,d in [(5.45,-12.91,5.77,2.07),(14.01,-12.8,5.21,2.59),
-                        (-22.5,-14.21,13.32,1.46),(-8.06,-13.63,13.12,1.58)]:
+                        (-22.5,-14.21,5,1.46),(-5.14,-13.63,6,1.58)]:
             box((x,y,.217),(w,d,.512),'EADCB7','loam')
             block(x,y,w,d,.469)
-    with part(garden,'Green fence / screened service court'):
-        for i in range(13):
-            x=-30.05+i*1.03
-            box((x,12.31,.932),(1.022,.119,1.849),vary('346947',u(.78,1.12)),'green enamel')
-            for j in range(6):
-                box((x+(j-2.5)*.164,12.24,.94),(.049,.064,1.837),'437953','green enamel')
-        block(-23.87,12.31,13.31,.2,1.86)
-        for s in [-1,1]:
-            box((-23.8+s*6.62,17.8,.94),(.114,10.92,1.89),'326C4A')
+    with part(base,'Clinic / tree lawn'):
+        box((22.09,10.13,.012),(2.86,26.95,.093),'CAE2A7','lawn')
+        box((27.96,21.41,.012),(8.87,4.41,.093),'C3D9A4','lawn')
+        for i,y in enumerate((-.93,8.92,16.3,21.7)):
+            tree(22.11,y,8.95,3.67,210+i,True,True)
     with part(garden,'Garden / overhead utility lines'),frame((1.24,3.86,0),-pi/2):
         for y in [-7.81,6.43,18.42]:
             pipe((15.13,y,0),(15.13,y,5.38),.069,'63574B','iron',7)
@@ -1898,7 +2147,7 @@ def citrus_stand(x,y,tint):
 
 
 def city_bus():
-    with frame((40.14,-14.36,0),rigid=True):
+    with frame((EAST+2.14,-14.36,0),rigid=True):
         block(0,0,2.57,10.36,3.06)
         box((0,0,1.647),(2.52,10.31,2.74),'EEEBD3')
         box((0,0,1.98),(2.56,10.35,1.267),'284252','glazing')
@@ -1916,7 +2165,7 @@ def city_bus():
             for k in [-1,1]:
                 box((k*.821,s*5.203,.903),(.49,.044,.161),'FFE399')
                 box((k*.079,s*5.221,2.777),(.061,.018,.187),'FFB63C')
-    with frame((33.94,6.21,.064),pi/2,rigid=True):
+    with frame((EAST-4.06,6.21,.064),pi/2,rigid=True):
         box((0,0,2.671),(5.1,2.05,.157),'267566','green enamel')
         block(0,0,5.1,2.05,2.75,2.59)
         for s in [-1,1]:
@@ -1931,49 +2180,52 @@ def city_bus():
 
 def street_circuit():
     # The original four paths lead into a fictional, playable loop around the blocks.
-    avenue('Citrus market',(-.5,28),0,38.5,4.8,18.1)
-    avenue('Skate lane',(-.5,-28),pi,38.5,4.8,-1)
-    avenue('Garden bend',(-39,0),pi/2,28,2.8,-11.43)
-    avenue('Bus promenade',(38,0),-pi/2,28,2.3,8.3)
+    center,half=(WEST+EAST)/2,(EAST-WEST)/2
+    avenue('Citrus market',(center,28),0,half,4.8,17.6-center)
+    avenue('Skate lane',(center,-28),pi,half,4.8,center-.5)
+    avenue('Garden bend',(WEST,0),pi/2,28,2.8,-11.43)
+    avenue('Bus promenade',(EAST,0),-pi/2,28,2.3,8.3)
     with part(circuit,'Park links and passageways'):
-        for x,y,w,d in [(17.68,23.83,4.6,4.87),(-34.01,-11.44,5.33,2.97),
-                        (33.79,-8.31,3.33,3.5),(-31.44,-18.08,5.44,10.8)]:
+        for x,y,w,d in [(17.68,23.83,4.6,4.87),(-51.45,-11.44,38.72,2.97),
+                        (43.52,-8.31,22.56,3.5),(-32.72,17.52,2.06,12.4)]:
             box((x,y,-.052),(w,d,.144),'F7F3DF','aggregate')
         for x,y,yaw in [(.5,-14.39,pi),(17.53,13.27,0),(22.68,-8.32,-pi/2),
                         (-31.88,-11.39,pi/2),(-31,28,-pi/2),(-5,28,-pi/2),(24,28,-pi/2),
                         (31,-28,pi/2),(7,-28,pi/2),(-23,-28,pi/2),
-                        (-39,-19,0),(-39,8,0),(38,19,pi),(38,-3,pi)]:
+                        (WEST,-19,0),(WEST,8,0),(EAST,19,pi),(EAST,-3,pi),
+                        (-53,28,-pi/2),(-53,-28,pi/2),(45,28,-pi/2),(45,-28,pi/2)]:
             dash_pad(x,y,yaw)
     with part(circuit,'Painted edges / park rail'):
-        for x,y,length,a in [(-.75,36,88.5,0),(-.75,-36,88.5,0),(-45,0,72,pi/2),(43.5,0,72,pi/2)]:
+        for x,y,length,a in [(center-.25,36,half*2+11.5,0),(center-.25,-36,half*2+11.5,0),
+                             (WEST-6,0,72,pi/2),(EAST+5.5,0,72,pi/2)]:
             with frame((x,y,0),a):
                 box((0,0,.391),(length,.27,.781),'D1BD9E','kurkar')
                 box((0,0,.795),(length,.35,.09),'E8DCBC','lime')
                 rail((-length/2,0,.81),(length/2,0,.81),.49,2,'336E60',.054)
                 block(0,0,length,.29,1.3)
-    for i,x in enumerate((-34,-12,10,32)):
+    for i,x in enumerate((-34,-12,10,32,-56,54)):
         apartment('Across skate lane %d'%(i+1),(x,-37.7),pi,18.3,8.7,3+i%3,2,far=True)
-    apartment('West grove',(-46,5),pi/2,23,8,4,0,far=True)
-    apartment('West corner',(-46,28),pi/2,14,8,3,0,far=True)
-    apartment('East corner',(45,-19),-pi/2,20,9,4,0,far=True)
+    apartment('West grove',(WEST-7,5),pi/2,23,8,4,0,far=True)
+    apartment('West corner',(WEST-7,28),pi/2,14,8,3,0,far=True)
+    apartment('East corner',(EAST+7,-19),-pi/2,20,9,4,0,far=True)
     car(-12.16,25.88,-pi/2,'235987')
     malaga1988(28.88,25.86,pi/2)
     peugeot206(-28.51,-25.97,pi/2)
     bx1985(2.7,-25.89,-pi/2)
-    for args in [(-41.04,3.29,pi,'ADB9C2'),(-41.04,7.62,0,'E6E8EC',True),(35.93,15,pi,'514865',True)]:
+    for args in [(WEST-2.04,3.29,pi,'ADB9C2'),(WEST-2.04,7.62,0,'E6E8EC',True),(EAST-2.07,15,pi,'514865',True)]:
         car(*args)
-    accent1999(35.93,19,0)
+    accent1999(EAST-2.07,19,0)
     with part(circuit,'Line 11 / painted bus and stop'):
         city_bus()
     with part(circuit,'Skate banks / three raised shortcuts'):
         skate_bank(17.7,-28,pi/2)
         skate_bank(-15,-28,pi/2)
-        skate_bank(-39,17.67,0)
+        skate_bank(WEST,17.67,0)
     with part(circuit,'Slalom / hop or weave'):
         # Keep a car-width lane through the middle, including alongside the bus.
         for x,y,a in [(-25,30.14,pi/2),(-20,25.86,pi/2),(4,30.14,pi/2),(8,25.86,pi/2),
-                      (-4,-25.86,pi/2),(-31.3,-30.14,pi/2),(-41.14,-7.46,0),(-36.86,-1.12,0),
-                      (35.86,2.83,0),(40.14,6.68,0),(35.86,-18.61,0)]:
+                      (-4,-25.86,pi/2),(-31.3,-30.14,pi/2),(WEST-2.14,-7.46,0),(WEST+2.14,-1.12,0),
+                      (EAST-2.14,2.83,0),(EAST+2.14,6.68,0),(EAST-2.14,-18.61,0)]:
             hurdle(x,y,a)
     with part(circuit,'Orange market / fruit stands and pennants'):
         colors=['D95532','229782','E9AA33']
@@ -1990,22 +2242,23 @@ def street_circuit():
                 beam(a,b,.012,.015,'3D4644')
                 geo([a,b,(a+b)/2+V((.042,.062,-.39))],[(0,1,2)],colors[j%3])
     with part(circuit,'Promenade / palms and garden seats'):
-        for x,y in [(-40.98,13),(-37.1,-22),(-40.91,-.36),(40.97,-22),(36.18,24),
+        for x,y in [(WEST-1.98,13),(WEST+1.9,-22),(WEST-1.91,-.36),(EAST+2.97,-22),(EAST-1.82,24),
                     (-8.8,-33.63),(11.27,-33.79),(34.58,-33.42),(-28.91,33.94)]:
             palm(x,y,7.21)
             with frame((x,y,0),rigid=True):
                 pipe((0,0,.012),(0,0,.48),.876,'B76D47','kurkar',12,.995)
                 pipe((0,0,.48),(0,0,.558),1.016,'EEE0BC','lime',12)
                 block(0,0,1.97,1.97,.56,radius=True)
-        for x,y,a in [(-32,-34,pi),(1.23,-33,pi),(16,-34,pi),(-43,0,pi/2),(36.1,33.17,0)]:
+        for x,y,a in [(-32,-34,pi),(1.23,-33,pi),(16,-34,pi),(WEST-4,0,pi/2),(36.1,33.17,0)]:
             bench(x,y,a)
     with part(circuit,'Light along the promenade'):
-        for x,y in [(-34,32),(-13,32),(1,32),(27,32),(40,32),(-43.3,18),(-43.3,-5),
-                    (-43.3,-28),(-22,-32),(3,-32),(21,-32),(40,-32),(42,-20),(42,-2),(42,24)]:
+        for x,y in [(-34,32),(-13,32),(1,32),(27,32),(40,32),(WEST-4.3,18),(WEST-4.3,-5),
+                    (WEST-4.3,-28),(-22,-32),(3,-32),(21,-32),(40,-32),(EAST+4,-20),(EAST+4,-2),(EAST+4,24),
+                    (-57,-32),(-57,32),(55,32),(55,-32)]:
             lamp(x,y)
-    for i,(x,y) in enumerate([(-44,10),(-43.6,-16),(-41,33.4),(-31,34),(-7,34),(29,34),
-                              (41.98,22),(42.63,-23),(-35,-34),(-14,-34),(6,-34),(26,-34),
-                              (14,40),(17,39),(-22,39),(-25,42),(47,-3),(48,27),(-47,-9),(-49,-14)]):
+    for i,(x,y) in enumerate([(-79,10),(-78.6,-16),(-41,33.4),(-31,34),(-7,34),(29,34),
+                              (61.98,22),(62.63,-23),(-35,-34),(-14,-34),(6,-34),(26,-34),
+                              (14,40),(17,39),(-22,39),(-25,42),(44,-3),(48,23),(-57,-9),(-56,-14)]):
         tree(x,y,8.9+(i%4),4.46,100+i,i%3==1,True)
     with part(circuit,'Raised beds / citrus market and skate lane'),frame(zero,rigid=True):
         for x,y,tile in [(-14.5,46.5,'C55535'),(27,-46.65,'34788E')]:
@@ -2103,6 +2356,112 @@ def pigeon(x,y,a):
         wing=park_meshes[-1]
         wing.rotation_euler.z=s*1.38
         wing.scale=(.65,.48,1)
+
+
+def slide(path):
+    pts=[]
+    for i,p in enumerate(path):
+        tangent=path[min(i+1,len(path)-1)]-path[max(0,i-1)]
+        side=Z.cross(tangent).normalized()
+        pts.extend([p+side*x+Z*h for x,h in [(-.4,.17),(-.34,0),(.34,0),(.4,.17),(.37,-.08),(-.37,-.08)]])
+    for j in (0,3):
+        for a,b in zip(pts[j::6],pts[j+6::6]):pipe(a,b,.046,'FFC514',sides=6)
+    faces=[(i+j,i+j+6,i+(j+1)%6+6,i+(j+1)%6) for i in range(0,len(pts)-6,6) for j in range(6)]
+    faces.extend([tuple(range(6)),tuple(reversed(range(len(pts)-6,len(pts))))])
+    geo(pts,faces,'FFCB14',soft=True)
+    for a,b in zip(path[::4],path[4::4]):
+        d=b-a
+        with frame((a+b)/2,atan2(d.y,d.x)):
+            block(0,0,math.hypot(d.x,d.y),.8,.17+abs(d.z)/2,-.08-abs(d.z)/2)
+    for p in path[4::6]:
+        pipe((p.x,p.y,0),p-Z*.06,.065,'345150','iron')
+        block(p.x,p.y,.15,.15,p.z,radius=True)
+
+
+def playgrounds():
+    with part(base,'West paths / dirt playground'):
+        box((-47.1,.24,-.067),(27.21,20.35,.15),'E1D9C8','aggregate')
+        box((-52.13,16.29,-.036),(33.74,14.3,.12),'C0A789','loam')
+        curb([(-69,9.14),(-69,23.44),(-35.26,23.44),(-35.26,9.14)],False)
+        for x in (-64,-52,-40):
+            bench(x,9.38,0,True)
+            hedge((x-3,10.27),(x+3,10.27),.62,1.04)
+        for x,y in [(-49,-9.2),(-36.4,-9.7),(-35,9.22),(-59.3,8.32),(-66,20)]:
+            lamp(x,y)
+        for i,(x,y) in enumerate([(-50,-4),(-52,3),(-51,8.6),(-46,8.43),(-39,8.9),
+                (-39,-8.52),(-43,-9.11),(-37,-12.9),(-31.64,-13.84),(-27.91,-13.51),
+                (-66,10.65),(-60,11.36),(-55,18.92),(-45,21.3),(-37,19),(-67,22),
+                (-65,1.5),(-62,-7.4),(-63,-17),(-54,-19.26),(38,5),(40,15),(40,-5)]):
+            tree(x,y,9.3+i%4,4.6+i%3*.6,300+i,i%3==2,i>8,i%2==0)
+    with part(props,'Circular playground / brick ring'),frame((-43.25,.5,.01),rigid=True):
+        for r,z,c,mat in [(9,.02,'C58875','brick'),(6.94,.036,'F8EFDD','lime'),(6.71,.051,'30704A','paint')]:
+            pipe((0,0,-.016),(0,0,z),r,c,mat,72)
+        for x,y,c in [(-1,-3.5,'422F34'),(.35,-3.18,'BD353E'),(.6,-4.7,'E7A622'),(-4.3,1,'D89A1E')]:
+            pipe((x,y,.049),(x,y,.066),.63,c,sides=28)
+        box((2.88,2.51,.061),(4.7,2.86,.022),'DC253C')
+        for x in (2.43,2.84):
+            pipe((x,2.6,0),(x,2.6,1.95),.068,'2171C6','iron')
+            block(x,2.6,.14,.14,2,radius=True)
+        for a in (0,pi/2):
+            with frame((2.64,2.6,1.92),a):
+                pipe((-1.22,0,0),(1.22,0,0),.053,'2586DA')
+        for i in range(28):
+            with frame(zero,radians(76+i*7.5)):
+                box((8.94,0,.322),(.39,1.19,.64),'E4D7B7','lime')
+                block(8.94,0,.39,1.19,.64)
+        bench(-3.81,6.75,.52,True)
+        with frame((-.98,.12,0)):
+            for x in (-.73,.73):
+                for y in (-.73,.73):
+                    pipe((x,y,0),(x,y,3.66),.073,'174637','iron')
+                    block(x,y,.16,.16,3.64,radius=True)
+                for j in range(7):
+                    pipe((x,.73,1.91+j*.19),(x,.47,1.91+j*.19),.029,'AF2B30')
+            box((0,0,1.9),(1.56,1.58,.15),'992834')
+            block(0,0,1.56,1.58,1.98,1.81)
+            box((0,0,3.61),(1.97,1.97,.15),'A52030')
+            geo([(-1,-1,3.69),(1,-1,3.69),(1,1,3.69),(-1,1,3.69),(0,0,4.04)],
+                [(i,(i+1)%4,4) for i in range(4)],'B12636')
+            for i in range(8):
+                pipe((-.35,-.79,.28+i*.22),(.35,-.79,.28+i*.22),.029,'B82C32')
+            block(0,-.79,.74,.07,1.94)
+            pipe((-.72,0,2.29),(-1.67,0,2.29),.49,'2E4147',sides=16,cap=False)
+            straight=[];curve=[]
+            for i in range(25):
+                t=i/24
+                z=1.98-1.74*(t-.1*sin(t*tau))
+                straight.append(V((.74+3.99*t,-1.55*t,z)))
+                curve.append(V((-1.6-1.64*sin(2.26*t),1.64*cos(2.26*t)-1.64,z)))
+            slide(straight)
+            slide(curve)
+        # Tensioned fabric: catenary-like scallops between alternate high and low anchors.
+        corners=[V((x,y,h)) for x,y,h in [(-4.68,-4.5,6.07),(4.7,-4.5,4.91),(4.7,4.5,6.07),(-4.68,4.5,4.91)]]
+        for p in corners:
+            pipe((p.x,p.y,0),p+Z*.28,.087,'ABAFA8','aluminium')
+            block(p.x,p.y,.2,.2,p.z,radius=True)
+        pts=[]
+        for i in range(17):
+            for j in range(17):
+                a,b=i/16,j/16
+                p=corners[0].lerp(corners[1],a).lerp(corners[3].lerp(corners[2],a),b)
+                p.x*=1-.21*sin(pi*b)
+                p.y*=1-.22*sin(pi*a)
+                p.z-=.48*(sin(pi*a)+sin(pi*b))
+                pts.append(p)
+        geo(pts,[(k,k+17,k+18,k+1) for k in range(272) if k%17!=16],'29344A',soft=True)
+        for seam in [pts[:17],pts[-17:],pts[::17],pts[16::17],pts[::18],pts[16:273:16]]:
+            for a,b in zip(seam,seam[1:]):pipe(a,b,.022,'171F32',sides=5)
+    with part(props,'Dog bag dispenser / west end of lawn'),frame((-29.78,2.31,0),-pi/2,rigid=True):
+        pipe(zero,(0,0,2.24),.043,'25423C','green enamel')
+        block(0,0,.16,.16,2.44,radius=True)
+        pipe((0,.035,2.15),(0,-.034,2.15),.314,'285645','green enamel',36)
+        circle=[(cos(i*tau/36),sin(i*tau/36)) for i in range(36)]
+        geo([(.294*x,-.037,2.15+.294*y) for x,y in circle],[tuple(range(36))],
+            'EDF6E6','dogs',[(.5+.48*x,.5+.48*y) for x,y in circle])
+        box((0,-.073,1.53),(.31,.16,.54),'22352F','green enamel')
+        box((0,-.081,.99),(.29,.183,.42),'E6A326','green enamel')
+        box((0,-.176,.87),(.196,.014,.063),'372E27')
+        for j in range(3):box((0,-.156,1.67-j*.057),(.162-.026*j,.015,.012),'DFE6CC')
 
 
 def furnish():
@@ -2332,33 +2691,41 @@ def planting():
            (22.2,5.17,11.9,4.83,False,False),(5.91,7.39,12.38,4.16,True,True),
            (13.28,10.87,12.01,5.9,True,False),(-1.75,11.52,8.41,4.97,True,False),
            (-22.71,12,9.22,5.15,True,False),(-29.98,11.4,12.59,6.21,False,True),
-           (-33,5.75,11.47,6.54,False,False),(-33.74,-.25,14.18,7.55,False,True),
+           (-33,5.75,11.47,6.54,False,False),(-33.74,-1.18,14.18,7.55,False,True),
            (-30.74,-9.91,10.01,5.31,True,False),(-25.3,-13.4,10.56,5.38,False,True),
            (-15.81,-13.24,9.9,4.3,False,False),(-8.97,-12.73,7.55,3.46,True,False),
            (-1.71,-12.12,9.3,4.58,True,False),(14.03,18.59,10.73,4.33,False,False)]
     for i,(x,y,h,r,f,old) in enumerate(trees):tree(x,y,h,r,i+1,f,False,old)
-    for i,(x,y) in enumerate([(-32,19),(-32,17),(-17.27,15),(-14,11.84),(-35.8,7),(-34,13),
-                               (-36,3),(-34,-7),(-31.2,-13.17),(-15.64,-17),(-1.98,-19),
+    for i,(x,y) in enumerate([(-34,19),(-34,17),(-13.81,15),(-14,11.84),(-35.8,7),(-34,13),
+                               (-36,5),(-34,-7),(-31.2,-13.17),(-19.7,-15),(-1.98,-19),
                                (21.48,12.56),(21,23),(5,32),(21,32),(8,34),(-17,33)]):
         tree(x,y,u(7.6,12.96),u(4.1,6.4),i+30,i%3==0,True)
     with part(beds,'Two palms / court'):
         palm(22.31,.97,9.67)
         palm(20.74,-5.92,8.68)
+        palm(3.67,-12.25,13.9)
+        palm(6.52,-12.54,15.12)
     with part(beds,'Bananas / planted balconies'):
         for x,y in [(12.58,-12.71),(13.65,-12.66),(7.37,-12.18),(-24.61,-14.11),
                     (-16.74,-13.46),(-11.89,11.96)]:
             banana(x,y,u(3.07,4.38))
     with part(beds,'Ligustrum / long clipped hedge'):
         for start,end,h,w,z in [((2.69,-11.91),(8.26,-11.91),1.006,.97,.479),
-              ((11.63,-11.63),(28.6,-11.63),.94,.983,.501),
-              ((-27.5,-13.59),(-16.7,-13.59),1.1,.89,.402),
-              ((-14.91,-12.99),(-1.52,-12.99),1.06,.9,.447),
-              ((-1.78,-24.33),(-1.82,-12.42),1.47,.87,.07),
-              ((2.65,-23.57),(2.67,-12.11),1.18,.82,.03),
-              ((-33.81,-9.64),(-33.54,10.362),1.19,.974,.04),
-              ((-30.55,11.81),(-25.29,11.83),.956,1.13,.03),
-              ((-20.6,11.96),(-9.64,11.77),1.128,1.16,.04),
-              ((-8.31,11.81),(12.39,11.72),1.09,.976,.042),
+              ((11.63,-11.63),(21.16,-11.63),.94,.983,.41),
+              ((25.4,-11.61),(33.12,-11.61),.94,.98,.39),
+              ((-52,-13.76),(-48,-13.76),1.14,.97,0),
+              ((-44,-13.76),(-29,-13.76),1.1,.89,.04),
+              ((-25,-13.59),(-20,-13.59),1.1,.89,.402),
+              ((-17.8,-13.03),(-12.2,-13.03),1.1,.89,.36),
+              ((-8.2,-12.99),(-2.1,-12.99),1.06,.9,.447),
+              ((-1.78,-18.56),(-1.82,-12.42),1.47,.87,.07),
+              ((2.65,-17.51),(2.67,-12.11),1.18,.82,.03),
+              ((-33.81,-9.64),(-33.54,-1.21),1.19,.974,.04),
+              ((-33.54,4.1),(-33.54,10.362),1.19,.974,.04),
+              ((-31.55,11.98),(-27.9,11.98),.956,.75,.03),
+              ((-25.08,11.96),(-14.47,11.77),1.128,.83,.04),
+              ((-7.13,11.81),(-2.37,11.81),1.09,.83,.04),
+              ((.24,11.81),(12.39,11.72),1.09,.976,.042),
               ((20.69,4.11),(20.52,22.33),1.42,1.13,.01),
               ((14.98,12.37),(14.78,24.11),1.12,.86,.08),
               ((-26.19,6.83),(-17.42,7.12),.474,.82,.17),
@@ -2372,16 +2739,16 @@ def planting():
             for k in range(4):
                 spray(V((x,y,.057)),k*1.56,h*1.86,h,u(-.39,.46),'shrub',choice(['A1B9A7','889B78','B0CCCC','ACC7B4']))
         hedge((21.45,-3.49),(21.57,6.17),.56,1.62,.01,False)
-        for x,y in [(-34.91,3.32),(-25.25,11.96),(-30.7,10.26),(-33.86,-6.94),(-34,-16),(-35.2,-17.93),(13.84,11.82)]:
+        for x,y in [(-34.91,6.32),(-33.86,-6.94),(-34,-16),(-35.2,-17.93),(13.84,11.82)]:
             for i in range(65):
                 spray(V((x+u(-1.5,1.5),y+u(-1.25,1.25),0)),i*1.18,u(1.4,2.76),u(1.9,4.56),u(-1.86,1.69),'foliage','8A9D78')
         for j in range(30):
             x=-35+u(-1.96,.34)
             y=-18+j*1.39
-            if -15.22<y<-7.86:continue
+            if -15.22<y<-7.86 or -6<y<6 or y>10:continue
             for i in range(24):
                 spray(V((x+u(-1,1),y+u(-1,1),u(0,3.77))),i*1.73,u(1.5,3.28),u(1.95,4.43),u(-2.12,2.26),'foliage','879E7F')
-        for x,y in [(-34.22,4),(-34.74,-2),(-24.33,12.02),(-16.66,13.34),(14.22,17.39),(-15.4,-13.21)]:
+        for x,y in [(-34.22,4),(-34.74,-2),(-14.1,13.34),(14.22,17.39),(-15.4,-13.21)]:
             pipe((x,y,0),(x,y,5),.125,'674831',sides=6,end=.06)
             for j in range(52):
                 t=j/52
@@ -2597,9 +2964,9 @@ def sky_court():
 def apartments():
     global nav
     with part(portals,'Lift / arrival'):
-        for x,y,h in [(-9,10.983,0),(6.807,10.872,0),(-21.88,-12.555,0),
-                      (-8,-12.09,0),(9.875,-13.56,.632),(22.94,-10.741,0)]:
-            lift(x,y,h,pi if y<0 else 0)
+        for x,y,h in [(-46,-16.68,0),(35.24,-15.38,0),(-27,-16.61,0),
+                      (-10.19,-16.14,0),(9.875,-13.56,.632),(23.26,-15.54,0)]:
+            lift(x,y,h,pi)
     park=nav
     nav={'blocks':[],'surfaces':[],'bounds':[-19.94,-18.64,19.94,18.64],'doors':[],'scale':1}
     with frame((0,0,0),rigid=True):
@@ -2618,18 +2985,25 @@ views={
     'overview':('07  |  The garden', (24.41,-22.92,48.63),(-4.35,.16,1.61),29),
     'earl':('08  |  Earl at the park',(.21,-9.12,2.44),(21.46,4.49,-1.83),23),
     'marker':('09  |  Relief',(-2.98,5.17,2.25),(-12.38,.58,3.91),40),
-    'plan':('10  |  Layout',(-1.1875,.65625,75),(-1.1875,.65625,0),35),
+    'plan':('10  |  Layout',(-8,0,75),(-8,0,0),35),
     'market':('12  |  Citrus market',(19.62,27.16,1.94),(11.98,33.93,1.37),24),
     'skate':('13  |  Skate lane',(6.15,-29.36,2.81),(19.88,-27.41,1.5),25),
-    'loop':('14  |  Street loop',(-.75,-.86,152),(-.75,0,0),35),
+    'loop':('14  |  Street loop',(-8,0,152),(-8,0,0),35),
     'drive':('15  |  1985 Citroën BX',(6.3384,-28.274,1.35),(3.599,-26.035,.668),47.63),
     'hatch':('16  |  BX rear three-quarter',(-1.52,-28.79,1.49),(2.62,-25.89,.684),54),
     'malaga':('17  |  1988 SEAT Málaga',(26.28,28.803,1.268),(28.61,25.86,.662),39.5),
     'malaga_rear':('18  |  Málaga boot',(32.25,28.2,1.68),(29.25,25.86,.75),43.65),
     'peugeot':('19  |  Peugeot 206',(-31.453,-28.777,1.59),(-28.789,-25.97,.72),48),
     'peugeot_rear':('20  |  206 hatch',(-25.1243,-28.4986,1.41),(-28.115,-25.97,.69),47.5),
-    'accent':('21  |  1999 Hyundai Accent',(38.68,21.429,1.368),(35.93,19.301,.67),38.9),
-    'accent_rear':('22  |  Accent liftback',(34.301,15.529,1.73),(35.93,18.53,.637),44.8),
+    'accent':('21  |  1999 Hyundai Accent',(58.68,21.429,1.368),(55.93,19.301,.67),38.9),
+    'accent_rear':('22  |  Accent liftback',(54.301,15.529,1.73),(55.93,18.53,.637),44.8),
+    'eleven':('23  |  Building 11 from the hill',(-10.8,1.4,3.36),(-9.21,-14,8.32),24),
+    'play':('24  |  Circular playground',(-42.1,-8.45,1.65),(-43.25,.5,2.28),22),
+    'parking':('25  |  Upper parking',(-35.4,-23.61,2.6),(-26,-19,5.29),21),
+    'lane':('26  |  Shared parking',(1.12,-23.32,1.62),(14,-19.25,4.9),20),
+    'school':('27  |  Kindergarten and green gate',(-32,4.8,1.64),(-24,12.52,2.24),24),
+    'shop':('28  |  Vehicle entry and computer shop',(43.64,-23.37,1.67),(48.79,-20.37,2.56),26),
+    'row':('29  |  Homes along the garden',(-38,48,64),(-9,-5,4.5),24),
 }
 
 
@@ -2673,11 +3047,11 @@ def daylight():
         if key=='drive':ob.rotation_euler.rotate_axis('Z',.025)
         if key=='plan':
             data.type='ORTHO'
-            data.ortho_scale=1242/16*PLAN_SCALE
+            data.ortho_scale=130*PLAN_SCALE
             ob.rotation_euler=(0,0,0)
         if key=='loop':
             data.type='ORTHO'
-            data.ortho_scale=104*PLAN_SCALE
+            data.ortho_scale=151*PLAN_SCALE
             ob.rotation_euler=(0,0,0)
         cameras[key]=ob
     scene.camera=cameras['earl']
@@ -2815,7 +3189,7 @@ def deliver():
         for key in requested:
             scene.camera=cameras[key]
             bpy.data.objects['Earl'].hide_render=key!='earl'
-            scene.render.resolution_y=round(w*(867/1242 if key=='plan' else .78 if key=='loop' else 338/450 if key=='drive' else 9/16))
+            scene.render.resolution_y=round(w*(.405 if key=='plan' else .51 if key=='loop' else 338/450 if key=='drive' else 9/16))
             canopy.hide_render=key in ('plan','loop')
             beds.hide_render=key in ('plan','loop')
             horizon.hide_render=key=='plan'
