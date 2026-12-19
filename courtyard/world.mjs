@@ -36,6 +36,7 @@ export function ease(t) {
 }
 const {cos, sin, abs, hypot, min, max, sqrt, atan2} = Math;
 const radius = .315;
+const footClearance=.061;
 const crawlReach=.55;
 // low moves continuously between the three stance depths, including on room clients.
 const stances={stand:0,crouch:1,crawl:2};
@@ -209,8 +210,8 @@ function changeArea(world,p,input) {
 }
 
 function fitsStance(level,x,y,z,heading,stance,low=stances[stance]) {
-  const height=1.951*heightScale(min(stances[stance],low));
-  if(obstructed(level,x,y,z+.061,radius,height-.061))return false;
+  const up=1.951*heightScale(min(stances[stance],low))-footClearance;
+  if(obstructed(level,x,y,z+footClearance,radius,up))return false;
   if(stance!=='crawl')return true;
   // Reserve the full footprint while lowering so the pose cannot grow into a wall.
   const dx=crawlReach*sin(heading),dy=crawlReach*cos(heading);
@@ -218,7 +219,7 @@ function fitsStance(level,x,y,z,heading,stance,low=stances[stance]) {
   for(const sign of [-1,1]) {
     const a=x+dx*sign,b=y+dy*sign;
     if(a<left+radius||a>right-radius||b<near+radius||b>far-radius)return false;
-    if(obstructed(level,a,b,elevation(level,a,b)+.061,radius,height-.061))return false;
+    if(obstructed(level,a,b,elevation(level,a,b)+footClearance,radius,up))return false;
   }
   return true;
 }
@@ -247,6 +248,16 @@ function walkAxis(level,p,axis,amount) {
   const h=elevation(level,x,y);
   if (h>p.z+.219 || !fitsStance(level,x,y,max(h,p.z),p.heading,p.stance,p.low))return;
   p.x=x; p.y=y;
+}
+
+function floorBelow(level,{x,y,z}) {
+  let floor=elevation(level,x,y);
+  if(floor>=z)return floor;
+  // A block cleared by fitsStance can stop a fall, even at the edge of the footprint, but never lift the player.
+  for(const b of level.blocks) {
+    if(b.top>floor && b.top<z+footClearance && overlapsCircle(b,x,y,radius))floor=min(z,b.top);
+  }
+  return floor;
 }
 
 // One full left/right cycle, measured in metres rather than frames.
@@ -299,7 +310,7 @@ export function move(level,p,input,dt) {
   p.stepY+=(p.vy-p.stepY)*weight;
   p.speed=hypot(p.stepX,p.stepY);
   if(p.grounded)p.stride+=distance/gait(p.speed,0,p.low).length;
-  const h=elevation(level,p.x,p.y);
+  const h=floorBelow(level,p);
   p.land=max(0,p.land-dt);
   if (input.jump && p.grounded) {p.vz=5.45;p.grounded=false;}
   if (p.grounded && h>=p.z-.228) {

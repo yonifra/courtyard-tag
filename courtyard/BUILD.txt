@@ -108,6 +108,8 @@ boxes per room; don't also bake the parked cars into the static blocks.
 Planted borders and hedges carry a trailing "brush" in ground.json.
 They still block walkers and light tags, but not cars or driving cameras.
 Low solid props support wheels relative to the ground beneath them.
+When players land on a wall, its collision block supports them until
+their entire footprint clears the edge.
 Keep the photo-based park faithful to the supplied references. Place
 invented obstacles only in the fictional street loop or Sky Court.
 raised_bed() exports the supports and overhead bed separately so the

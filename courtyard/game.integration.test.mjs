@@ -38,6 +38,34 @@ test('paths, mound, stairs, landing, solid walls and access ramp share the walk 
   assert.ok(p.y> -11.77*1.4);
 });
 
+// AC: The retaining wall between buildings 11 and 13 must not trap players who land on it.
+// Behavior: Land with only part of the footprint over the wall, step off and walk back against it.
+// @category: edge-case
+// @dependency: exported geometry, shared movement
+// @complexity: medium
+// ROI: 9
+test('players can jump onto either edge of the parking wall between 11 and 13 and walk off',()=>{
+  for(const [x,side] of [[-28.3,-1],[-27.5,1]]) {
+    const w=createWorld(level,'explore'),p=addPlayer(w,'p','Earl');
+    const y=-30,z=elevation(w.level,x,y);
+    Object.assign(p,{x,y,z,viewZ:z});
+    const input={...emptyInput(Math.PI/2),jump:true},inputs=new Map([[p.id,input]]);
+    function advance(forward,frames) {
+      input.forward=forward;
+      for(let j=0;j<frames;j++)tick(w,inputs);
+    }
+    advance(1,40);
+    advance(0,30);
+    assert.ok(p.grounded && p.z>z,`Fell into the wall from x=${x}`);
+    const edge=p.x;
+    advance(side,60);
+    assert.ok(p.grounded && side*(p.x-edge)>.3,`Stuck on the wall from x=${x}`);
+    assert.equal(p.z,elevation(w.level,p.x,p.y));
+    advance(-side,90);
+    assert.ok(side*(p.x-edge)>0,'Walking must not pass through the wall');
+  }
+});
+
 // AC: Descending a flight of stairs should not jolt the player or the camera at each riser.
 // Behavior: Walk down the outdoor and gallery steps → stay grounded with a smooth descent to street level.
 // @category: core-functionality
