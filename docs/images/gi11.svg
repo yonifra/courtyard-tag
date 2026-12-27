@@ -1,14 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100" role="img" aria-labelledby="title">
-  <title id="title">GI11 — Giborei Israel</title>
-  <rect x="2" y="2" width="196" height="96" rx="24" fill="#111f1e"/>
-  <g fill="none" stroke="#65efdb" stroke-width="3" stroke-linecap="round">
-    <path d="M14 32v-5a13 13 0 0 1 13-13h19m108 72h19a13 13 0 0 0 13-13v-5"/>
-    <path d="M73 84h54" opacity=".35"/>
-    <path d="M94 84h12"/>
-  </g>
-  <g transform="translate(11 0) skewX(-11)">
-    <path fill="#fffae8" d="M78 41H62v-4q0-4-5-4t-5 4v24q0 5 5 5t5-5v-6h-6V45h22v14q0 18-22 18T35 59V39q0-18 22-18t21 17Z M84 22h17v54H84Z"/>
-    <path fill="#ffcc54" d="m106 30 12-8h14v54h-17V39l-9 5Zm32 0 12-8h14v54h-17V39l-9 5Z"/>
-  </g>
-  <path fill="#65efdb" d="m180 12 1.5 5.5 5.5 1.5-5.5 1.5-1.5 5.5-1.5-5.5-5.5-1.5 5.5-1.5Z"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" aria-labelledby="title" role="img" viewBox="0 0 200 100"><title id="title">GI11 — Giborei Israel</title><rect width="196" height="96" x="2" y="2" fill="#111f1e" rx="24"/><g fill="none" stroke="#65efdb" stroke-linecap="round" stroke-width="3"><path d="M14 32v-5a13 13 0 0 1 13-13h19m108 72h19a13 13 0 0 0 13-13v-5"/><path d="M73 84h54" opacity=".35"/><path d="M94 84h12"/></g><g><path fill="#fffae8" d="M78 41H62v-4q0-4-5-4t-5 4v24q0 5 5 5t5-5v-6h-6V45h22v14q0 18-22 18T35 59V39q0-18 22-18t21 17Z M84 22h17v54H84Z" transform="translate(11 0) skewX(-11)"/><path fill="#ffcc54" d="m106 30 12-8h14v54h-17V39l-9 5Zm32 0 12-8h14v54h-17V39l-9 5Z" transform="translate(11 0) skewX(-11)"/></g><path fill="#65efdb" d="m180 12 1.5 5.5 5.5 1.5-5.5 1.5-1.5 5.5-1.5-5.5-5.5-1.5 5.5-1.5Z"/></svg>
