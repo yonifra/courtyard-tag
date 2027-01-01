@@ -10,6 +10,7 @@ from math import sin, cos, pi, tau, sqrt, exp, atan2, radians, ceil
 from pathlib import Path
 
 import bpy
+from bpy_extras import anim_utils
 from mathutils import Vector as V, Matrix, geometry
 import numpy as np
 
@@ -56,6 +57,7 @@ horizon=collection("09 | Background streets")
 life=collection("10 | Pigeons")
 studio=collection("11 | Daylight & viewpoints")
 portals=collection("12 | Apartment lifts")
+effects=collection("13 | Atmosphere, particles and reflections")
 circuit=collection("14 | Street circuit")
 sky_scene=bpy.data.scenes.new("Sky Court | Fictional apartments")
 suites=bpy.data.collections.new("Sky Court | Loft apartments and garden")
@@ -3113,13 +3115,489 @@ def place_player():
     return rig
 
 
+# Render-only finish for the saved scene and stills. plain() undoes it before the glTF export.
+restore=[]
+relink=[]
+grafted={}
+LUMA=np.array([.2126,.7152,.0722],'f')
+printed={'lettering','memorial','shop','dogs'}
+
+
+def keep(socket,value):
+    restore.append((socket,socket.default_value))
+    socket.default_value=value
+
+
+def tune(target,**values):
+    for name,value in values.items():
+        if hasattr(target,name):setattr(target,name,value)
+
+
+def linear(c):
+    return np.where(c<=.04045,c/12.92,((c+.055)/1.055)**2.4)
+
+
+def pixels(im):
+    w,h=im.size
+    px=np.empty(w*h*4,'f')
+    im.pixels.foreach_get(px)
+    return px.reshape(h,w,4)[...,:3]
+
+
+def pool(a,f):
+    h,w=a.shape[:2]
+    return a[:h//f*f,:w//f*f].reshape(h//f,f,w//f,f,*a.shape[2:]).mean((1,3)) if f>1 else a
+
+
+def blur(a,times):
+    # Wrap-around binomial blur keeps the generated maps tiling like their photographs.
+    for _ in range(times):
+        for axis in (0,1):a=(np.roll(a,1,axis)+2*a+np.roll(a,-1,axis))*.25
+    return a
+
+
+def packed(name,data,space='Non-Color',hdr=False):
+    h,w=data.shape[:2]
+    rgba=np.ones((h,w,4),'f')
+    rgba[...,:3]=data if data.ndim==3 else data[...,None]
+    im=bpy.data.images.new(name,w,h,float_buffer=hdr)
+    im.colorspace_settings.name=space
+    im.file_format='OPEN_EXR' if hdr else 'PNG'
+    im.pixels.foreach_set(rgba.ravel())
+    im.pack()
+    return im
+
+
+def surface_maps(key):
+    # Tangent normals and roughness read from each photographed texture, at up to 512 px.
+    src=linear(pixels(image(key)))
+    lum=pool(src,max(1,max(src.shape[:2])//512))@LUMA
+    lo,hi=np.percentile(lum,(3,97))
+    height=np.clip((lum-lo)/max(hi-lo,1e-4),0,1)
+    soft=blur(height,1)
+    du=(np.roll(soft,-1,1)-np.roll(soft,1,1))*.5
+    dv=(np.roll(soft,-1,0)-np.roll(soft,1,0))*.5
+    k=(.78 if key in ('kurkar','bark','lawn') else .52)/max(np.percentile(np.hypot(du,dv),95),1e-4)
+    normal=np.dstack((-k*du,-k*dv,np.ones_like(du)))
+    normal/=np.linalg.norm(normal,axis=2,keepdims=True)
+    cavity=np.clip(blur(height,6)-height,0,1)
+    rough=np.clip(.88+.24*(.5-height)+.6*(cavity-cavity.mean()),.45,1.)
+    return packed(f'Garden | {key} normal',normal*.5+.5),packed(f'Garden | {key} roughness',rough)
+
+
+def put(t,kind,x,y,values=None,**props):
+    nd=t.nodes.new(kind)
+    nd.location=(x,y)
+    for k,v in props.items():setattr(nd,k,v)
+    for k,v in (values or {}).items():nd.inputs[k].default_value=v
+    return nd
+
+
+def remap(t,socket,lo,hi,a,b,x,y):
+    r=put(t,'ShaderNodeMapRange',x,y,{'From Min':lo,'From Max':hi,'To Min':a,'To Max':b})
+    t.links.new(socket,r.inputs['Value'])
+    return r.outputs['Result']
+
+
+def times(t,a,b,x,y):
+    mix=put(t,'ShaderNodeMixRGB',x,y,{'Fac':1.},blend_type='MULTIPLY')
+    t.links.new(a,mix.inputs[1])
+    if isinstance(b,tuple):mix.inputs[2].default_value=b
+    else:t.links.new(b,mix.inputs[2])
+    return mix.outputs[0]
+
+
+def translucent(t,bs,color,share,tint=(.95,1.,.42,1.)):
+    # Thin leaves pass warm green light through; the alpha cut still opens the card.
+    out=t.nodes.get('Material Output')
+    glow=put(t,'ShaderNodeBsdfTranslucent',-200,-560)
+    t.links.new(times(t,color,tint,-450,-600),glow.inputs['Color'])
+    through=put(t,'ShaderNodeMixShader',150,-300,{'Fac':share})
+    t.links.new(bs.outputs[0],through.inputs[1])
+    t.links.new(glow.outputs[0],through.inputs[2])
+    cut=bs.inputs['Alpha'].links[0].from_socket if bs.inputs['Alpha'].links else None
+    if cut is None:
+        t.links.new(through.outputs[0],out.inputs['Surface'])
+    else:
+        hole=put(t,'ShaderNodeBsdfTransparent',150,-520)
+        leaf=put(t,'ShaderNodeMixShader',380,-300)
+        t.links.new(cut,leaf.inputs[0])
+        t.links.new(hole.outputs[0],leaf.inputs[1])
+        t.links.new(through.outputs[0],leaf.inputs[2])
+        t.links.new(leaf.outputs[0],out.inputs['Surface'])
+    relink.append((t,bs,out))
+
+
+def refine(key,m):
+    t=m.node_tree
+    grafted[t]={nd.name for nd in t.nodes}
+    wire=t.links.new
+    bs=t.nodes.get('Principled BSDF')
+    clear=key in ('glazing','tinted glass','beacon')
+    color=bs.inputs['Base Color'].links[0].from_socket
+    where=put(t,'ShaderNodeNewGeometry',-1950,420).outputs['Position']
+    noise=put(t,'ShaderNodeTexNoise',-1750,420,{'Scale':.21,'Detail':5.,'Roughness':.57})
+    wire(where,noise.inputs['Vector'])
+    fac=noise.outputs['Fac']
+    if not clear:
+        leafy=key in leaf_maps
+        color=times(t,color,remap(t,fac,.3,.7,.93 if leafy else .9,1.06 if leafy else 1.08,-1500,560),-1250,420)
+        if not leafy:
+            ao=put(t,'ShaderNodeAmbientOcclusion',-1500,260,{'Distance':.55},samples=8)
+            color=times(t,color,remap(t,ao.outputs['AO'],0.,1.,.66,1.,-1250,220),-1050,320)
+        for socket in ('Base Color','Emission Color'):
+            if bs.inputs[socket].links:wire(color,bs.inputs[socket])
+    rough=bs.inputs['Roughness']
+    if key=='glazing':keep(rough,.045)
+    amount=.04 if key in ('glazing','tinted glass') else .08 if key in metals else .06
+    total=put(t,'ShaderNodeMath',-480,-60,operation='ADD',use_clamp=True)
+    total.inputs[0].default_value=rough.default_value
+    wire(remap(t,fac,.2,.8,-amount,amount,-750,-140),total.inputs[1])
+    surface=None
+    if key in pitch:
+        for old in [nd for nd in t.nodes if nd.type=='BUMP']:t.nodes.remove(old)
+        normals,roughness=surface_maps(key)
+        wire(put(t,'ShaderNodeTexImage',-1000,-200,image=roughness).outputs[0],total.inputs[0])
+        tangent=put(t,'ShaderNodeNormalMap',-700,-440,uv_map='Detail')
+        wire(put(t,'ShaderNodeTexImage',-1000,-480,image=normals).outputs[0],tangent.inputs['Color'])
+        surface=tangent.outputs[0]
+    wire(total.outputs[0],rough)
+    if not clear and key not in leaf_maps and key not in printed:
+        grain=put(t,'ShaderNodeTexNoise',-700,-680,{'Scale':31.,'Detail':3.})
+        wire(where,grain.inputs['Vector'])
+        bump=put(t,'ShaderNodeBump',-450,-440,{'Strength':.12 if key in pitch else .03 if key=='coachwork' else .07,'Distance':.002})
+        wire(grain.outputs['Fac'],bump.inputs['Height'])
+        if surface:wire(surface,bump.inputs['Normal'])
+        surface=bump.outputs[0]
+    if surface:wire(surface,bs.inputs['Normal'])
+    if key in leaf_maps:translucent(t,bs,color,.3)
+
+
+def skin():
+    # Earl's skin tones share one vertex-painted material with his hair and clothes.
+    m=bpy.data.materials.get('Earl | pigment')
+    if m is None:return
+    t=m.node_tree
+    bs=t.nodes.get('Principled BSDF')
+    hsv=put(t,'ShaderNodeSeparateColor',-700,-320,mode='HSV')
+    t.links.new(bs.inputs['Base Color'].links[0].from_socket,hsv.inputs[0])
+    hue=put(t,'ShaderNodeMath',-500,-300,operation='SUBTRACT')
+    t.links.new(hsv.outputs[0],hue.inputs[0])
+    hue.inputs[1].default_value=.042
+    off=put(t,'ShaderNodeMath',-330,-300,operation='ABSOLUTE')
+    t.links.new(hue.outputs[0],off.inputs[0])
+    mask=put(t,'ShaderNodeMath',-120,-360,operation='MULTIPLY')
+    t.links.new(remap(t,off.outputs[0],.012,.026,1.,0.,-330,-180),mask.inputs[0])
+    t.links.new(remap(t,hsv.outputs[2],.1,.17,0.,1.,-330,-460),mask.inputs[1])
+    t.links.new(mask.outputs[0],bs.inputs['Subsurface Weight'])
+    bs.inputs['Subsurface Radius'].default_value=(1.,.36,.2)
+    bs.inputs['Subsurface Scale'].default_value=.014
+    tune(bs,subsurface_method='RANDOM_WALK_SKIN')
+
+
+def hdr_sky(world):
+    # The photographed sky keeps the camera background; light comes from an HDR version of it
+    # whose sunlit cloud tops and circumsolar aureole exceed display white.
+    sun=(bpy.data.objects['Sun | through the branches'].rotation_euler.to_matrix()@Z).normalized()
+    sky=pool(linear(pixels(image('april'))),2)
+    h,w=sky.shape[:2]
+    phi=(.5-(np.arange(w)+.5)/w)*tau
+    theta=((np.arange(h)+.5)/h-.5)*pi
+    ct,st=np.cos(theta)[:,None],np.sin(theta)[:,None]
+    d=np.dstack((ct*np.cos(phi),ct*np.sin(phi),np.broadcast_to(st,(h,w))))
+    angle=np.arccos(np.clip(d@np.array(sun,'f'),-1,1))
+    above=np.clip(st*8+.4,0,1)
+    aureole=(2.6*np.exp(-(angle/.16)**2)+.55*np.exp(-(angle/.6)**2))*above
+    clouds=np.clip((sky@LUMA-.5)/.35,0,1)*above
+    hdr=sky*(1+1.5*clouds)[...,None]+aureole[...,None]*np.array([1.,.9,.74],'f')
+    dome=np.broadcast_to(ct*(st>0),(h,w))
+    scale=(sky@LUMA*dome).sum()/(hdr@LUMA*dome).sum()
+    hdr=np.where((st>0)[...,None],hdr*scale,sky)
+    up=np.clip(d[...,2],0,None)*ct
+    print(f'HDR sky: peak {hdr.max():.1f}, dome scale {scale:.2f}, overhead irradiance x{(hdr@LUMA*up).sum()/(sky@LUMA*up).sum():.2f}',flush=True)
+    t=world.node_tree
+    photo=t.nodes.get('Background')
+    env=put(t,'ShaderNodeTexEnvironment',-620,-200,image=packed('Spring sky | HDR',hdr,'Linear Rec.709',True))
+    light=put(t,'ShaderNodeBackground',-300,-160,{'Strength':photo.inputs['Strength'].default_value})
+    t.links.new(env.outputs[0],light.inputs['Color'])
+    path=put(t,'ShaderNodeLightPath',-300,320)
+    mix=put(t,'ShaderNodeMixShader',0,120)
+    t.links.new(path.outputs['Is Camera Ray'],mix.inputs[0])
+    t.links.new(light.outputs[0],mix.inputs[1])
+    t.links.new(photo.outputs[0],mix.inputs[2])
+    t.links.new(mix.outputs[0],t.nodes.get('World Output').inputs['Surface'])
+
+
+def leaf_shape():
+    # A cupped leaf in the XZ plane; hair instancing turns its local Y toward the ground normal.
+    rim=[(0,0),(.14,.17),(.34,.26),(.58,.24),(.8,.13),(1,0),(.8,-.13),(.58,-.24),(.34,-.26),(.14,-.17)]
+    pts=[(.45,.03,0)]+[(x,.03+1.3*z*z,z) for x,z in rim]
+    me=bpy.data.meshes.new('Atmosphere | leaf')
+    me.from_pydata(pts,[],[(0,i+1,(i+1)%len(rim)+1) for i in range(len(rim))])
+    m=bpy.data.materials.new('Atmosphere | dry leaves')
+    m.use_nodes=True
+    t=m.node_tree
+    bs=t.nodes.get('Principled BSDF')
+    bs.inputs['Roughness'].default_value=.62
+    info=put(t,'ShaderNodeObjectInfo',-900,200)
+    ramp=put(t,'ShaderNodeValToRGB',-650,200)
+    stops=[(0,(.45,.36,.15)),(.35,(.42,.24,.06)),(.7,(.2,.09,.03)),(1,(.55,.5,.35))]
+    while len(ramp.color_ramp.elements)<len(stops):ramp.color_ramp.elements.new(.5)
+    for el,(at,c) in zip(ramp.color_ramp.elements,stops):
+        el.position=at
+        el.color=(*c,1)
+    t.links.new(info.outputs['Random'],ramp.inputs['Fac'])
+    t.links.new(ramp.outputs['Color'],bs.inputs['Base Color'])
+    translucent(t,bs,ramp.outputs['Color'],.25,(1.,.8,.45,1.))
+    me.materials.append(m)
+    return me
+
+
+def mote_shape():
+    me=bpy.data.meshes.new('Atmosphere | mote')
+    me.from_pydata([(1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1)],[],
+        [(0,2,4),(2,1,4),(1,3,4),(3,0,4),(2,0,5),(1,2,5),(3,1,5),(0,3,5)])
+    m=bpy.data.materials.new('Atmosphere | dust')
+    m.use_nodes=True
+    t=m.node_tree
+    bs=t.nodes.get('Principled BSDF')
+    bs.inputs['Roughness'].default_value=.5
+    tone=put(t,'ShaderNodeRGB',-700,-300)
+    tone.outputs[0].default_value=(.86,.82,.74,1)
+    t.links.new(tone.outputs[0],bs.inputs['Base Color'])
+    translucent(t,bs,tone.outputs[0],.5,(1.,1.,1.,1.))
+    me.materials.append(m)
+    return me
+
+
+def hair(owner,name,count,shape,size,seed,**extra):
+    mod=owner.modifiers.new(name,'PARTICLE_SYSTEM')
+    mod.particle_system.seed=seed
+    ps=mod.particle_system.settings
+    ps.name=name
+    ps.type='HAIR'
+    ps.count=count
+    ps.hair_length=1.
+    ps.render_type='OBJECT'
+    ps.instance_object=shape
+    ps.particle_size=size
+    ps.size_random=.5
+    ps.use_advanced_hair=True
+    ps.use_rotations=True
+    ps.rotation_mode='NOR'
+    ps.phase_factor_random=2.
+    for k,v in extra.items():setattr(ps,k,v)
+    return ps
+
+
+def particles(rnd,tops):
+    leaf=bpy.data.objects.new('Atmosphere | leaf',leaf_shape())
+    mote=bpy.data.objects.new('Atmosphere | mote',mote_shape())
+    for o in (leaf,mote):
+        effects.objects.link(o)
+        o.location=(0,0,-40)
+        o.hide_render=o.hide_viewport=True
+    # Litter gathers where leaves fall: rays from the canopies pass foliage, hedges and grass
+    # tufts to the first level ground, and each landing gets a hidden emitter patch.
+    dg=bpy.context.evaluated_depsgraph_get()
+    through={*canopy.objects,*beds.objects}
+    down=V((0,0,-1))
+    pts,faces=[],[]
+    for _ in range(1800):
+        top=V(tops[rnd.randrange(len(tops))])
+        origin=V((top.x+rnd.uniform(-1.5,1.5),top.y+rnd.uniform(-1.5,1.5),top.z+1))
+        for _ in range(16):
+            hit,at,normal,_,ob,_=scene.ray_cast(dg,origin,down)
+            if not hit:break
+            ob=ob.original
+            if ob in through or (ob.type=='MESH' and ob.data.materials and ob.data.materials[0].name.split(' | ')[-1] in leaf_maps):
+                origin=at+down*.01
+                continue
+            if normal.z>.8 and at.z<3.5 and ob.get('zone')!='sky':
+                side=normal.orthogonal().normalized()
+                other=normal.cross(side)
+                turn=rnd.uniform(0,tau)
+                k=len(pts)
+                pts.extend(at+normal*.003+(side*cos(turn+a)+other*sin(turn+a))*.5 for a in (0,tau/3,2*tau/3))
+                faces.append((k,k+1,k+2))
+            break
+    me=bpy.data.meshes.new('Atmosphere | leaf fall')
+    me.from_pydata(pts,[],faces)
+    ground=bpy.data.objects.new(me.name,me)
+    effects.objects.link(ground)
+    ground.show_instancer_for_render=ground.show_instancer_for_viewport=False
+    hair(ground,'Leaf litter',len(faces)*5,leaf,.085,rnd.randrange(1<<16),emit_from='FACE',distribution='RAND',rotation_factor_random=.05,size_random=.45)
+    # Sunlit dust hangs in the air in front of the opening camera.
+    x,y=nav['starts'][0]
+    dust=[(x+u,y+v,rnd.uniform(.25,5.)) for u,v in ((rnd.uniform(-2,18),rnd.uniform(-3,12)) for _ in range(1600))]
+    me=bpy.data.meshes.new('Atmosphere | sunlit dust')
+    me.from_pydata(dust,[],[])
+    air=bpy.data.objects.new(me.name,me)
+    effects.objects.link(air)
+    hair(air,'Dust motes',len(dust),mote,.006,rnd.randrange(1<<16),emit_from='VERT',use_emit_random=False,size_random=.6)
+    print('Particles:',len(faces)*5,'fallen leaves on',len(faces),'patches,',len(dust),'dust motes',flush=True)
+    return leaf.data
+
+
+def canopy_points():
+    tops=[]
+    for o in canopy.objects:
+        if o.type!='MESH':continue
+        co=np.empty(len(o.data.vertices)*3,'f')
+        o.data.vertices.foreach_get('co',co)
+        tops.append(co.reshape(-1,3)+np.array(o.location,'f'))
+    return np.concatenate(tops) if tops else np.zeros((0,3),'f')
+
+
+def falling(rnd,shape,tops):
+    # A few leaves are caught mid-fall, with motion keyed across the shutter for motion blur.
+    fps=scene.render.fps/scene.render.fps_base
+    prefs=bpy.context.preferences.edit
+    was=prefs.keyframe_new_interpolation_type
+    prefs.keyframe_new_interpolation_type='LINEAR'
+    n=0
+    for key in ('earl','lawn','play','school'):
+        cam=scene.objects.get(views[key][0])
+        if cam is None:continue
+        eye=np.array(cam.location,'f')
+        ahead=np.array(cam.matrix_world.to_3x3()@V((0,0,-1)),'f')
+        rel=tops-eye
+        dist=np.linalg.norm(rel,axis=1)
+        flat=rel[:,:2]/np.maximum(np.linalg.norm(rel[:,:2],axis=1,keepdims=True),1e-3)
+        facing=flat@(ahead[:2]/max(np.linalg.norm(ahead[:2]),1e-3))
+        near=np.flatnonzero((dist>5)&(dist<26)&(facing>.86))
+        for i in rnd.sample(list(near),min(12,len(near))):
+            top=V(tops[i])
+            p=V((top.x,top.y,rnd.uniform(1.1,max(1.3,top.z-.4))))
+            ob=bpy.data.objects.new(f'Falling leaf {n+1:02d}',shape)
+            effects.objects.link(ob)
+            ob.scale=[rnd.uniform(.05,.08)]*3
+            velocity=V((.45+rnd.uniform(-.2,.2),.16+rnd.uniform(-.2,.2),-rnd.uniform(.7,1.3)))
+            spin=V([rnd.uniform(-1,1) for _ in range(3)]).normalized()*rnd.uniform(9,20)
+            turn=V([rnd.uniform(0,tau) for _ in range(3)])
+            for frame in (scene.frame_current-1,scene.frame_current+1):
+                s=(frame-scene.frame_current)/fps
+                ob.location=p+velocity*s
+                ob.rotation_euler=turn+spin*s
+                ob.keyframe_insert('location',frame=frame)
+                ob.keyframe_insert('rotation_euler',frame=frame)
+            # Keep falling and tumbling through longer baked timelines.
+            for fc in anim_utils.action_get_channelbag_for_slot(ob.animation_data.action,ob.animation_data.action_slot).fcurves:
+                fc.extrapolation='LINEAR'
+            n+=1
+    prefs.keyframe_new_interpolation_type=was
+    print('Falling leaves:',n,flush=True)
+
+
+def haze():
+    # One homogeneous, forward-scattering volume below roof height turns the sun into shafts.
+    parts=[o for o in park_meshes if o.type=='MESH' and o.get('zone')!='sky']
+    corners=np.array([tuple(o.matrix_world@V(c)) for o in parts for c in o.bound_box])
+    lo,hi=corners.min(0)-5,corners.max(0)+5
+    lo[2],hi[2]=-.5,14.
+    me=bpy.data.meshes.new('Atmosphere | sunlit haze')
+    me.from_pydata([(x,y,z) for x in (lo[0],hi[0]) for y in (lo[1],hi[1]) for z in (lo[2],hi[2])],[],
+        [(0,1,3,2),(4,6,7,5),(0,4,5,1),(2,3,7,6),(0,2,6,4),(1,5,7,3)])
+    m=bpy.data.materials.new('Atmosphere | sunlit haze')
+    m.use_nodes=True
+    t=m.node_tree
+    t.nodes.remove(t.nodes.get('Principled BSDF'))
+    # Eevee lights volumes with unshadowed sky, so it gets a thinner haze than Cycles.
+    for y,target,density in ((0,'CYCLES',.0065),(-320,'EEVEE',.0022)):
+        vol=put(t,'ShaderNodeVolumePrincipled',-300,y,{'Color':(1.,.97,.93,1.),'Density':density,'Anisotropy':.3})
+        out=t.nodes.get('Material Output') if target=='CYCLES' else put(t,'ShaderNodeOutputMaterial',100,y)
+        out.target=target
+        t.links.new(vol.outputs[0],out.inputs['Volume'])
+    me.materials.append(m)
+    ob=bpy.data.objects.new(me.name,me)
+    effects.objects.link(ob)
+    ob.display_type='BOUNDS'
+    ob.hide_select=True
+
+
+def glass_probes(limit=8):
+    # Eevee planar probes on the largest facade glass planes; Cycles traces the same mirrors.
+    x0,y0,x1,y1=nav['bounds']
+    centre=V(((x0+x1)/2,(y0+y1)/2,0))
+    glass=materials.get('glazing')
+    planes=defaultdict(list)
+    for o in park_meshes:
+        if o.type!='MESH' or o.get('zone')=='sky' or not o.data.materials or o.data.materials[0]!=glass:continue
+        k=len(o.data.polygons)
+        normals,centres,areas=np.empty(k*3,'f'),np.empty(k*3,'f'),np.empty(k,'f')
+        o.data.polygons.foreach_get('normal',normals)
+        o.data.polygons.foreach_get('center',centres)
+        o.data.polygons.foreach_get('area',areas)
+        for nrm,c,a in zip(normals.reshape(-1,3),centres.reshape(-1,3),areas):
+            if a<.25 or abs(nrm[2])>.2:continue
+            nv=V((nrm[0],nrm[1],0)).normalized()
+            p=V(c)+o.location
+            if nv.dot(centre-p)<0:nv=-nv
+            planes[(round(math.degrees(atan2(nv.y,nv.x))/3),round(nv.dot(p)/.6))].append((nv,p,a))
+    for i,faces in enumerate(sorted(planes.values(),key=lambda f:-sum(a for *_,a in f))[:limit]):
+        total=sum(a for *_,a in faces)
+        normal=sum((nv*a for nv,_,a in faces),V((0,0,0))).normalized()
+        side=Z.cross(normal).normalized()
+        pad=max(sqrt(a) for *_,a in faces)/2
+        along=[side.dot(p) for _,p,_ in faces]
+        rise=[p.z for _,p,_ in faces]
+        depth=sum(normal.dot(p)*a for _,p,a in faces)/total
+        u0,u1,z0,z1=min(along)-pad,max(along)+pad,min(rise)-pad,max(rise)+pad
+        data=bpy.data.lightprobes.new(f'Window reflections | {i+1:02d}','PLANE')
+        tune(data,influence_distance=.35,clip_start=.05)
+        ob=bpy.data.objects.new(data.name,data)
+        effects.objects.link(ob)
+        ob.location=normal*depth+side*((u0+u1)/2)+Z*((z0+z1)/2)
+        ob.rotation_euler=normal.to_track_quat('Z','Y').to_euler()
+        ob.scale=((u1-u0)/2,(z1-z0)/2,1)
+
+
+def grade(target):
+    # A gentle warm balance, soft S-curve and split tone on top of AgX.
+    vs=target.view_settings
+    tune(vs,use_white_balance=True,white_balance_temperature=6900.)
+    vs.use_curve_mapping=True
+    cm=vs.curve_mapping
+    for curve,points in zip(cm.curves,([(.75,.765)],[],[(.22,.235),(.8,.785)],[(.25,.235),(.72,.745)])):
+        for x,y in points:curve.points.new(x,y)
+    cm.update()
+
+
+def enrich():
+    rnd=random.Random(2604)
+    for key,m in list(materials.items()):refine(key,m)
+    skin()
+    hdr_sky(scene.world)
+    tune(bpy.data.lights['Sun | through the branches'],use_shadow_jitter=True,shadow_jitter_overblur=12.)
+    tune(scene.eevee,use_shadows=True,shadow_ray_count=3,shadow_step_count=12,use_shadow_jitter_viewport=True,
+        use_raytracing=True,use_fast_gi=True,use_volumetric_shadows=True,volumetric_end=260.,
+        volumetric_tile_size='8',volumetric_samples=96)
+    scene.render.use_motion_blur=True
+    scene.render.motion_blur_shutter=.5
+    tops=canopy_points()
+    falling(rnd,particles(rnd,tops),tops)
+    haze()
+    glass_probes()
+    grade(scene)
+    grade(sky_scene)
+
+
+def plain():
+    # The glTF keeps the game's own materials; the effects' own objects are never exported.
+    for t,names in grafted.items():
+        for nd in [nd for nd in t.nodes if nd.name not in names]:t.nodes.remove(nd)
+    for socket,value in restore:socket.default_value=value
+    for t,bs,out in relink:t.links.new(bs.outputs[0],out.inputs['Surface'])
+
+
 def export_park():
+    plain()
     # The glTF vertex colors carry the tint independently of the repeating detail maps.
     for key,mat in materials.items():
         t=mat.node_tree
         bs=t.nodes.get('Principled BSDF')
         tex=next((n for n in t.nodes if n.type=='TEX_IMAGE'),None)
-        for socket in ['Normal','Base Color','Emission Color','Alpha']:
+        for socket in ['Normal','Base Color','Emission Color','Alpha','Roughness']:
             for ln in list(bs.inputs[socket].links):t.links.remove(ln)
         bs.inputs['Base Color'].default_value=(1,1,1,1)
         bs.inputs['Emission Strength'].default_value=0.
@@ -3165,6 +3643,8 @@ def deliver():
     print('Courtyard:',len(park_meshes),'objects',sum(len(o.data.loop_triangles) for o in meshes),'triangles', flush=True)
     errors=[o.name for o in meshes if o.data.validate(clean_customdata=False)]
     if errors:raise ValueError(errors)
+    requested=[o for o in OPTIONS if o in views]
+    if 'save' in OPTIONS or requested:enrich()
     if 'save' in OPTIONS:
         scene['Location']='Giborei Israel, Kfar Saba | photographic interpretation'
         scene['Plan scale']=PLAN_SCALE
@@ -3173,7 +3653,6 @@ def deliver():
         scene['Scope']='Photo-based courtyard; the surrounding arcade street loop and lofts are fictional.'
         bpy.ops.wm.save_as_mainfile(filepath=str(OUT/'Giborei_Israel.blend'),compress=True)
     (OUT/'ground.json').write_text(json.dumps(nav,separators=(',',':')))
-    requested=[o for o in OPTIONS if o in views]
     if requested:
         prefs=bpy.context.preferences.addons['cycles'].preferences
         if 'METAL' in {it[0] for it in prefs.get_device_types(bpy.context)}:
@@ -3192,10 +3671,11 @@ def deliver():
             scene.render.resolution_y=round(w*(.405 if key=='plan' else .51 if key=='loop' else 338/450 if key=='drive' else 9/16))
             canopy.hide_render=key in ('plan','loop')
             beds.hide_render=key in ('plan','loop')
+            effects.hide_render=key in ('plan','loop')
             horizon.hide_render=key=='plan'
             scene.render.filepath=str(OUT/(key+'.png'))
             bpy.ops.render.render(write_still=True)
-        canopy.hide_render=beds.hide_render=horizon.hide_render=False
+        canopy.hide_render=beds.hide_render=horizon.hide_render=effects.hide_render=False
     if 'export' in OPTIONS: export_park()
 
 

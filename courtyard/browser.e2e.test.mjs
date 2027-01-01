@@ -296,6 +296,39 @@ test('standalone file works without a network and exposes solo and free walk', {
   } finally {await p.finish();}
 });
 
+// AC: The Graphics switch runs the high-quality renderer in free walk and returns to low, without a network.
+// Behavior: Select high whatever the device default → walk and pause in the park → switch back to low.
+// @category: e2e
+// @dependency: full-system
+// @complexity: medium
+// ROI: 7
+test('the graphics switch renders the high pipeline offline and returns to low',{timeout:150000},async t=>{
+  const p=await participant(t,'graphics',{offline:true});
+  try {
+    await p.open(pathToFileURL(game).href);
+    await p.button('Controls').click();
+    const toggle=p.page.getByRole('button',{name:/^Graphics (high|low)$/});
+    if((await toggle.innerText()).trim()==='Graphics low')await toggle.click();
+    await p.button('Graphics high').waitFor();
+    await p.button('Back').click();
+    await p.button('Explore the park').click();
+    await p.page.getByText('Free walk',{exact:true}).waitFor();
+    await p.page.keyboard.down('w');
+    await p.turn(240,0);
+    await p.reached(()=>true);
+    await p.page.keyboard.up('w');
+    await p.snap('graphics-high');
+    await p.page.keyboard.press('p');
+    await p.button('Graphics high').click();
+    await p.button('Graphics low').waitFor();
+    await p.button('Resume').click();
+    await p.page.getByText('Free walk',{exact:true}).waitFor();
+    await p.reached(()=>true);
+    assert.deepEqual(p.requests,[]);
+    assert.deepEqual(p.errors,[]);
+  } finally {await p.finish();}
+});
+
 // AC: The suspense score plays offline during a match and can be muted independently of game sounds.
 // Behavior: Start playing → pause and mute music → pulse with effects only → restore the score and leave.
 // @category: e2e

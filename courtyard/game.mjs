@@ -764,6 +764,16 @@ $('soundtrack').onclick=()=>{
   text('musicLabel',music?'Music on':'Music off');
   unlockSound();
 };
+function showGraphics() {
+  const high=view?.graphics.level==='high';
+  $('graphics').setAttribute('aria-pressed',String(high));
+  text('graphicsLabel',high?'Graphics high':'Graphics low');
+}
+$('graphics').onclick=()=>{
+  if(!view)return;
+  view.graphics.set(view.graphics.level==='high'?'low':'high');
+  showGraphics();
+};
 $('again').onclick=()=>{
   if(mode==='online') {
     if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'restart'}));
@@ -1331,6 +1341,12 @@ async function boot() {
   view=await makeView(canvas,level,(s,n)=>{
     text('loadingText',s);$('progress').style.transform=`scaleX(${n})`;
   },hosted);
+  $('graphics').hidden=!view.graphics.available;
+  view.graphics.onChange=()=>{
+    showGraphics();
+    toast('Graphics set to low to keep the game smooth');
+  };
+  showGraphics();
   home();
   frame(performance.now());
   show('loading',false);

@@ -29,7 +29,8 @@
     <symbol id="pouch" viewBox="0 0 24 24"><path fill="currentColor" d="M9 7 7 3l5 1 5-1-2 4c3 2 6 7 6 10s-4 4-9 4-9-1-9-4 3-8 6-10Z"/><path d="M9 7h6m-3 5v4m-2-2h4" stroke="#bc422b"/></symbol>
     <symbol id="chevrons" viewBox="0 0 24 24"><path d="m4 12 8-6 8 6M4 19l8-6 8 6" stroke-width="3"/></symbol>
     <symbol id="focusIcon" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><circle cx="12" cy="12" r="4"/></symbol>
-    <symbol id="bird" viewBox="0 0 24 24"><path d="M2 4q6 1 10 7 4-6 10-7-2 7-7 10l1 5-4-2-4 2 1-5Q4 11 2 4Z"/></symbol>
+    <symbol id="sunIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9 7 7m10 10 2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></symbol>
+<symbol id="bird" viewBox="0 0 24 24"><path d="M2 4q6 1 10 7 4-6 10-7-2 7-7 10l1 5-4-2-4 2 1-5Q4 11 2 4Z"/></symbol>
   </svg>
   <canvas id="view" tabindex="0" aria-label="Third-person view of the neighborhood park"></canvas>
   <div id="loading" role="status">
@@ -163,6 +164,7 @@
       <div class="mix">
         <button id="audio" class="textButton" aria-pressed="true" title="Master sound"><svg><use href="#music"/></svg><span>Sound on</span></button>
         <button id="soundtrack" class="textButton" aria-pressed="true"><svg><use href="#note"/></svg><span id="musicLabel">Music on</span></button>
+        <button id="graphics" class="textButton" aria-pressed="false" title="Graphics quality"><svg><use href="#sunIcon"/></svg><span id="graphicsLabel">Graphics low</span></button>
       </div>
       <details id="keyboard">
         <summary>Keyboard and mouse</summary>

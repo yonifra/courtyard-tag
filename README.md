@@ -40,6 +40,7 @@ The park is based on neighborhood photos and a hand-drawn plan. The shortcuts ar
 - **Light tag:** Press **E** to draw, **click** or press **F** to fire, and hold **right-click** or **Z** to focus. Walk over gear, then select a slot with **1–5**.
 - **Getting around:** Press **Q** near a lift or car. At the wheel, use **W/S** to accelerate or reverse, **A/D** to steer and **Space** to brake.
 - **On touchscreens:** Push the left pad farther to sprint, swipe to look, and hold and drag the gold button to aim and fire.
+- **Graphics:** Desktop GPUs start on High, with reflections, soft shadows, haze and motion blur. Phones, tablets and software renderers start on Low. Switch levels with **Graphics** under Controls or in the pause menu.
 
 See the [player and hosting guide](courtyard/HOSTING.txt) for pickups, traps, car damage and LAN play.
 
@@ -91,6 +92,7 @@ For a Git-linked site, follow the [Vercel build settings](courtyard/BUILD.txt). 
 courtyard/
 ├── shell.html, style.css       Menus, HUD and touch controls
 ├── game.mjs, view.mjs          Browser game loop and 3D rendering
+├── graphics.mjs                High and Low graphics: sky, surfaces and post effects
 ├── motion.mjs, music.mjs       Animation and soundtrack
 ├── world.mjs                   Shared movement, collisions and scoring
 ├── serve.mjs, rooms.mjs        HTTP host and WebSocket rooms

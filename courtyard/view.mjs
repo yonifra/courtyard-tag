@@ -6,6 +6,7 @@ import {areaFor,available,BLASTERS,bodyZ,BOOM_RADIUS,CAR_HP,CHARACTERS,COLORS,cl
   missilePoint,RUN_SPEED,RUSH_TIME,TRAP_RADIUS,viewpoint,WALK_SPEED} from './world.mjs';
 import {accent,bindMotion,pigeonPose} from './motion.mjs';
 import {specialists} from './specialists.mjs';
+import {detectGraphics,fallingLeaves,fine,glassPlanes,hdrSky,METALS,Mirrors,motes,patch,Post,SURFACES,surfaceMaps} from './graphics.mjs';
 
 const vec=(x,y,z)=>new T.Vector3(x,z,-y);
 const Z=new T.Vector3(0,0,1);
@@ -31,7 +32,7 @@ function mesh(parent,geometry,material,pos) {
 
 function placePark(scene,gltf) {
   const groups=new Map();
-  const park=new T.Group(),sky=new T.Group(),flock=[],vehicles=[];
+  const park=new T.Group(),sky=new T.Group(),flock=[],vehicles=[],canopies=[],looks=[];
   scene.add(park,sky);
   gltf.updateMatrixWorld(true);
   gltf.traverse(o=>{
@@ -40,13 +41,14 @@ function placePark(scene,gltf) {
     if(!o.isMesh||o.userData.piece)return;
     const zone=o.userData.zone==='sky'?sky:park;
     const name=o.material.name.split('|').pop().trim();
-    const kind=!o.material.map && name!=='beacon' && name!=='glazing'?'paint':name;
+    const kind=!o.material.map && name!=='beacon' && name!=='glazing' && !METALS.has(name)?'paint':name;
     const key=(zone===sky?'sky/':'park/')+kind;
     if (!groups.has(key))groups.set(key,{cells:new Map(),mat:o.material,zone,kind});
     const g=o.geometry;
     g.applyMatrix4(o.matrixWorld);
     // Keep large cross-map surfaces out of local batches so streets behind us can be culled.
     const {center,radius}=g.boundingSphere;
+    if(zone===park&&(kind==='foliage'||kind==='jacaranda'))canopies.push({center:center.clone(),radius});
     const cell=zone===park&&partitioned.has(kind)&&radius<24?
       `${Math.floor(center.x/28)}:${Math.floor(center.z/28)}`:'global';
     const {cells}=groups.get(key);
@@ -60,13 +62,15 @@ function placePark(scene,gltf) {
       map.anisotropy=plant?2:4;
       map.colorSpace=T.SRGBColorSpace;
     }
-    const surface=new T.MeshLambertMaterial({
+    const surface=patch(new T.MeshLambertMaterial({
       map,vertexColors:true,side:T.DoubleSide,
       alphaTest:plant?.405:0,transparent:false,depthWrite:true,
       color:kind==='lawn'?0xd3edcb:0xffffff,
       emissive:kind==='beacon'?0x61ebc8:plant?0x060904:0x000000,
       emissiveMap:plant?map:null
-    });
+    }),kind);
+    const look={kind,low:surface,high:null,batches:[]};
+    looks.push(look);
     for(const list of cells.values()) {
       const geom=list.length===1?list[0]:mergeGeometries(list,false);
       if(!geom)throw new Error(`Could not batch ${kind}.`);
@@ -74,11 +78,13 @@ function placePark(scene,gltf) {
       batch.name=kind;
       batch.castShadow=kind!=='tuft'&&kind!=='lawn'&&kind!=='aggregate';
       batch.receiveShadow=kind!=='glazing';
+      look.batches.push(batch);
       if(list.length>1)list.forEach(g=>g.dispose());
     }
     mat.dispose();
   }
   const plumage=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});
+  const props=[],plumed={low:plumage,high:new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.86})};
   const birds=flock.map(root=>{
     park.add(root);
     const pieces={};
@@ -86,6 +92,7 @@ function placePark(scene,gltf) {
       pieces[o.userData.piece]=o;
       o.material=plumage;
       o.receiveShadow=true;
+      props.push({part:o,...plumed});
     }
     return {root,shadow:blob(park,.38),...pieces};
   });
@@ -95,6 +102,13 @@ function placePark(scene,gltf) {
   const tint=new T.MeshPhongMaterial({...finish,specular:0x526576,shininess:75,reflectivity:.28,
     transparent:true,opacity:.56,depthWrite:false,forceSinglePass:true});
   const wheels=new T.MeshPhongMaterial({vertexColors:true,side:T.DoubleSide,shininess:21});
+  const coated={vertexColors:true,side:T.DoubleSide};
+  const upgrade=new Map([
+    [enamel,new T.MeshPhysicalMaterial({...coated,roughness:.42,clearcoat:1,clearcoatRoughness:.07})],
+    [glass,new T.MeshPhysicalMaterial({...coated,roughness:.05,reflectivity:.8})],
+    [tint,new T.MeshPhysicalMaterial({...coated,roughness:.05,reflectivity:.8,
+      transparent:true,opacity:.56,depthWrite:false,forceSinglePass:true})],
+    [wheels,new T.MeshStandardMaterial({...coated,roughness:.78})]]);
   const cars=vehicles.map(root=>{
     const tires=[],tail=new T.MeshBasicMaterial({vertexColors:true});
     for(const part of root.children) {
@@ -107,6 +121,7 @@ function placePark(scene,gltf) {
         part.material=wheels;
       }
       part.receiveShadow=true;
+      if(upgrade.has(part.material))props.push({part,low:part.material,high:upgrade.get(part.material)});
     }
     park.add(root);
     const shade=blob(root,3.15);
@@ -166,7 +181,10 @@ function placePark(scene,gltf) {
       shadow.material.opacity=.69-.52*open;
     }
   }
-  return {select,fly,placeCars};
+  function refine(high) {
+    for(const p of props)p.part.material=high?p.high:p.low;
+  }
+  return {select,fly,placeCars,refine,looks,canopies};
 }
 
 function markerTexture() {
@@ -538,7 +556,8 @@ export async function makeView(canvas,map,progress,hosted) {
   renderer.outputColorSpace=T.SRGBColorSpace;
   const scene=new T.Scene();
   const camera=new T.PerspectiveCamera(53,1,.04,225);
-  scene.fog=new T.FogExp2(0xd6e2dd,.0096);
+  const fog=new T.FogExp2(0xd6e2dd,.0096);
+  scene.fog=fog;
   const hemi=new T.HemisphereLight(0xf1f6ff,0xdbcdb2,1.88);
   const sun=new T.DirectionalLight(0xffedcd,2.33);
   const centerX=(map.bounds[0]+map.bounds[2])/2;
@@ -560,7 +579,14 @@ export async function makeView(canvas,map,progress,hosted) {
   const panorama=await sky;
   panorama.colorSpace=T.SRGBColorSpace;
   panorama.mapping=T.EquirectangularReflectionMapping;
-  scene.background=panorama;
+  renderer.toneMapping=T.CustomToneMapping;
+  const sunward=sun.position.clone().sub(sun.target.position).normalize();
+  let quality=detectGraphics(renderer);
+  const floatTargets=renderer.extensions.has('EXT_color_buffer_float')||renderer.extensions.has('EXT_color_buffer_half_float');
+  const daylight=floatTargets?hdrSky(renderer,panorama,sunward,quality==='high'?2048:1024):null;
+  const capable=!!daylight&&renderer.extensions.has('EXT_color_buffer_float');
+  daylight?.paint(40,0);
+  scene.background=daylight?.texture??panorama;
   const scenery=placePark(scene,park.scene);
   const drawSupplies=supplies(scene,map);
   const warning=new T.Group();
@@ -577,6 +603,63 @@ export async function makeView(canvas,map,progress,hosted) {
     o.material.side=T.DoubleSide;
   });
 
+  // High graphics swaps in physically based twins, planar glass, post effects and more particles.
+  let terrain=null,post=null,environment=null,prepared=false,lastFrame=0,warm=0,slow=16;
+  const pcss={value:new T.Vector3(.03,.0045,1.5/2048)};
+  const mirrors=new Mirrors(renderer);
+  const dust=motes(900);
+  const litter=fallingLeaves(160,scenery.canopies.filter(c=>c.radius<14),(x,y)=>elevation(terrain,x,y));
+  scene.add(dust,litter);
+  function prepareHigh() {
+    if(prepared)return;
+    prepared=true;
+    const derived=new Map();
+    for(const look of scenery.looks) {
+      const map=look.low.map;
+      let maps=null;
+      if(map&&SURFACES[look.kind]?.relief) {
+        if(!derived.has(map))derived.set(map,surfaceMaps(renderer,map,look.kind));
+        maps=derived.get(map);
+      }
+      look.high=fine(look.kind,look.low,maps,pcss,look.kind==='glazing'?mirrors.uniforms:null);
+      if(look.kind==='glazing')for(const batch of look.batches)
+        for(const plane of glassPlanes(batch.geometry))mirrors.add(batch,plane);
+    }
+    if(daylight) {
+      // Image lighting uses the sky without the sun disc; the backdrop keeps it.
+      daylight.paint(0,1,.6);
+      const generator=new T.PMREMGenerator(renderer);
+      environment=generator.fromEquirectangular(daylight.texture);
+      generator.dispose();
+      daylight.paint(40,0);
+    }
+    post=new Post(renderer);
+  }
+  function setQuality(next) {
+    if(!capable)next='low';
+    if(next==='high')prepareHigh();
+    else mirrors.update(scene,camera,false);
+    quality=next;
+    const high=next==='high';
+    for(const look of scenery.looks)
+      for(const batch of look.batches)batch.material=high?look.high:look.low;
+    scenery.refine(high);
+    scene.environment=high?environment?.texture??null:null;
+    scene.fog=high?null:fog;
+    scene.environmentIntensity=.42;
+    hemi.intensity=high?.92:1.88;
+    dust.geometry.setDrawRange(0,high?900:260);
+    litter.count=high?160:50;
+    post?.reset();
+    warm=0;slow=16;
+  }
+  setQuality(quality);
+  const graphics={auto:true,onChange:null,
+    get level(){return quality;},
+    get available(){return capable;},
+    set(level){graphics.auto=false;setQuality(level);}};
+  const pixels=new T.Vector2(),ahead=new T.Vector3();
+  let wasHome=null;
   let width=0,height=0,shotTime=-1,stage=null,round=0;
   const actors=new Map(), bots=[], bursts=[],blasts=[],missiles=[],queued=[];
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
@@ -707,8 +790,11 @@ export async function makeView(canvas,map,progress,hosted) {
       camera.aspect=width/height;
     }
     const level=areaFor(world.level,me);
+    terrain=level;
     const switched=scenery.select(me.zone);
     if(switched)renderer.shadowMap.needsUpdate=true;
+    if(switched||wasHome!==home)post?.reset();
+    wasHome=home;
     if(stage!==world || round!==world.round || switched) {
       stage=world;round=world.round;shotTime=-1;
       for(const a of actors.values())a.dispose();
@@ -729,7 +815,7 @@ export async function makeView(canvas,map,progress,hosted) {
     for(const {event} of queued)if(event.zone===me.zone&&event.player===me.id)shotTime=world.time;
     camera.lookAt(dir.add(camera.position));
     const zoom=ease(me.draw)*ease(me.focus),optic=scopeProgress(me);
-    scene.fog.density=(me.zone==='sky'?.0053:.0096)*(1-.56*optic);
+    fog.density=(me.zone==='sky'?.0053:.0096)*(1-.56*optic);
     camera.zoom=1+(BLASTERS.sniper.zoom-1)*optic;
     if(!home&&me.car<0&&!reduced.matches) {
       const walk=ease(me.speed/WALK_SPEED)*(1-zoom)*(1-me.air);
@@ -797,8 +883,34 @@ export async function makeView(canvas,map,progress,hosted) {
     scenery.fly(world);
     drawSupplies(world,me,home,reduced.matches);
     effects(dt,me.zone);
-    renderer.render(scene,camera);
+    renderer.getDrawingBufferSize(pixels);
+    const air=dust.material.uniforms,shadow=sun.shadow;
+    air.time.value+=dt;
+    air.speed.value=reduced.matches?.15:1;
+    air.center.value.copy(camera.position).addScaledVector(camera.getWorldDirection(ahead),5);
+    air.scale.value=.016*pixels.y*camera.zoom/(2*Math.tan(camera.fov*PI/360));
+    air.hasShadow.value=shadow.map?1:0;
+    air.tShadow.value=shadow.map?.texture??null;
+    air.shadowMatrix.value.copy(shadow.matrix);
+    litter.update(dt,camera.position,me.zone==='park'&&!reduced.matches);
+    if(quality==='high') {
+      post.setSize(pixels.x,pixels.y);
+      mirrors.setSize(pixels.x,pixels.y);
+      mirrors.update(scene,camera,true);
+      post.render(scene,camera,{sun:sunward,shadow,dt,motion:!reduced.matches&&!home,keep:home?99:pov.dist+2.2,fog});
+      mirrors.measure(camera,post.hdr.depthTexture,dt);
+    } else renderer.render(scene,camera);
+    // Automatic quality steps down once if a device cannot hold the high pipeline.
+    const now=performance.now(),gap=now-lastFrame;
+    lastFrame=now;
+    if(graphics.auto&&quality==='high'&&gap<250&&!document.hidden) {
+      warm+=gap;slow+=(gap-slow)*.05;
+      if(warm>5000&&slow>38) {
+        setQuality('low');
+        graphics.onChange?.('auto');
+      }
+    }
   }
-  return {draw,pulse,blast,rivalPulse:event=>launch(event,0xff4936,vec(...event.from)),
+  return {draw,pulse,blast,graphics,rivalPulse:event=>launch(event,0xff4936,vec(...event.from)),
     knockout:event=>launch(event,event.source==='trap'?ITEM_COLORS.trap:0xffbd42,vec(...event.end).add(new T.Vector3(0,1.3,0)))};
 }
