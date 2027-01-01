@@ -76,7 +76,7 @@
       <div class="vitals">
         <div id="health" role="meter" aria-label="Health" aria-valuemin="0" hidden><b id="hp"></b> HP<span><i id="hpFill"></i></span></div>
         <div id="shield" role="meter" aria-label="Shield" aria-valuemin="0" hidden><svg><use href="#shieldIcon"/></svg>Shield<span id="cells"></span></div>
-        <div id="ammo" role="meter" aria-label="Ammo" aria-valuemin="0" hidden>Ammo <b id="supply"></b><i id="cycle" hidden></i></div>
+        <div id="ammo" role="meter" aria-label="Ammo" aria-valuemin="0" hidden><span id="ammoLabel">Ammo</span> <b id="supply"></b><i id="cycle" hidden></i></div>
       </div>
       <div id="inventory" role="group" aria-label="Inventory" hidden></div>
       <div id="dash" hidden><span id="gear">P</span><b id="speed">0</b> km/h<span id="modelName" hidden></span>
@@ -101,7 +101,7 @@
     <div id="out" role="status" hidden><strong>Knocked out</strong><span id="respawn"></span></div>
     <div id="warning" role="status" hidden><svg id="direction" viewBox="0 0 20 20"><path fill="currentColor" stroke="none" d="M10 1 18 18 10 14 2 18Z"/></svg><strong id="alertText">Dodge!</strong><i id="countdown"></i></div>
     <div id="hit" hidden><svg viewBox="0 0 40 40"><path d="M4 4l9 9m14 14 9 9M36 4l-9 9M13 27l-9 9"/></svg></div>
-    <canvas id="radar" width="260" height="260" aria-label="Radar. Blue crosshairs are rifles, olive triangles are bazookas, gold dots are bots, yellow bars are ammo, white cars are available, mint arrows are speed pads and diamonds are lifts."></canvas>
+    <canvas id="radar" width="260" height="260" aria-label="Radar. Blue crosshairs are rifles, olive triangles are bazookas, gold dots are bots, yellow bars are ammo, white cars are available, the sand block with a barrel is the tank, mint arrows are speed pads and diamonds are lifts."></canvas>
     <div id="stances" role="group" aria-label="Movement stance">
       <button id="crouch" aria-pressed="false" aria-label="Crouch" aria-keyshortcuts="X" title="Crouch / stand (X)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="15" cy="4" r="2.4"/><path d="m13 8-6 5 8 1 3 6h3m-14-7 2 5H4m8-9 4 2 4-2"/></svg>
@@ -180,12 +180,15 @@
           <dt>Throw ChasquiBoom</dt><dd>G</dd>
           <dt>Enter / exit car or lift</dt><dd>Q</dd>
           <dt>Drive · steer · brake</dt><dd>W / S · A / D · Space</dd>
+          <dt>Handbrake drift</dt><dd>Space while steering at speed</dd>
+          <dt>Shoot from a car · aim</dt><dd>Click or F · Mouse</dd>
+          <dt>Tank turret · fire shell</dt><dd>Mouse · Click or F</dd>
           <dt id="chatHint">Chat · send · cancel</dt><dd id="chatKeys">T · Enter · Esc</dd>
           <dt id="copyHint">Invite · copy link</dt><dd id="copyKey">I · C</dd>
           <dt>Menu</dt><dd>P or Esc</dd>
         </dl>
       </details>
-      <p class="touchHint">Push farther to sprint. Tap the viewfinder to focus. Hold and drag the gold button to aim and pulse. In a car, steer with the pad and pull back to reverse.</p>
+      <p class="touchHint">Push farther to sprint. Tap the viewfinder to focus. Hold and drag the gold button to aim and pulse. In a car, steer with the pad, pull back to reverse and drag the gold button to shoot out of the window.</p>
       <p class="coverHint">Use the park's trees, hedges and garden walls for cover. Press Crouch or Crawl again to stand.</p>
       <p id="gearHint">Pickups fill your inventory without switching. Press 1–5 or tap a slot to select it. Yellow cases refill the selected slot. Blue crosshairs mark the Barrett M107A1 (Focus for 5×). Olive triangles mark the Bazooka. Green kits heal. Pink diamonds give a trap. Press G or tap Toss for ChasquiBoom.</p>
     </div>

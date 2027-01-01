@@ -1,8 +1,9 @@
 import ground from './.build/ground.json';
-import {addPlayer, alignCar, ammoFor, areaFor, available, BLASTERS, BLASTER_SLOTS, CAPACITY, CAR_HP, carAt, carCondition,
+import {addPlayer, alignCar, ammoFor, areaFor, available, BLASTERS, BLASTER_SLOTS, CAPACITY, carAt, carCondition,
   CHARACTERS, CHAT_LIMIT, clamp, COLORS, createWorld, doorAt, drawProgress, ease, emptyInput, insideCharge,
   ITEM_COLORS, levelFrom, markerVisible, MAX_HEALTH, PROTOCOL, REJOIN_GRACE_MS,
-  restart, RUN_SPEED, RUSH_TIME, SHIELDS, STEP, target, TARGET_COUNT, tick, VERSUS_GOAL, WALK_SPEED} from './world.mjs';
+  restart, RUN_SPEED, RUSH_TIME, SHELL, SHIELDS, STEP, target, TARGET_COUNT, tick, vehicleArmour, VERSUS_GOAL, WALK_SPEED,
+  wrapAngle} from './world.mjs';
 import {makeView,scopeProgress} from './view.mjs';
 import {createMusic} from './music.mjs';
 
@@ -161,27 +162,32 @@ function flutter() {
 
 function boomSound(kind='blast',volume=1) {
   if(!sound||audio?.state!=='running')return;
-  const snap=kind==='sniper',launch=kind==='bazooka';
-  const length=snap?.34:launch?.51:.69;
-  chirp(snap?230:156,39,length*.74,.095*volume);
+  const snap=kind==='sniper',launch=kind==='bazooka',cannon=kind==='shell';
+  const length=snap?.34:launch?.51:cannon?1.05:.69;
+  chirp(snap?230:cannon?110:156,cannon?28:39,length*.74,(cannon?.14:.095)*volume);
   const buf=audio.createBuffer(1,Math.floor(audio.sampleRate*length),audio.sampleRate);
   const channel=buf.getChannelData(0);
-  for(let j=0;j<channel.length;j++)channel[j]=(Math.random()-.5)*.49*volume*Math.exp(-(launch?4:7)*j/channel.length);
+  for(let j=0;j<channel.length;j++)channel[j]=(Math.random()-.5)*.49*volume*Math.exp(-(launch?4:cannon?5:7)*j/channel.length);
   const wave=audio.createBufferSource(),filter=audio.createBiquadFilter();
   wave.buffer=buf;
   filter.type='lowpass';
-  filter.frequency.setValueAtTime(snap?4800:launch?930:2250,audio.currentTime);
-  filter.frequency.exponentialRampToValueAtTime(launch?2450:120,audio.currentTime+length*.62);
+  filter.frequency.setValueAtTime(snap?4800:launch?930:cannon?3100:2250,audio.currentTime);
+  filter.frequency.exponentialRampToValueAtTime(launch?2450:cannon?90:120,audio.currentTime+length*.62);
   wave.connect(filter).connect(audio.destination);
   wave.start();
 }
 
+const tankAt=p=>p.car>=0 && world.cars[p.car].model.kind==='tank';
+
 function vehicleControls(p) {
-  const driving=p.car>=0;
+  const driving=p.car>=0,tank=tankAt(p);
   previousCar=p.car;
   orbit=0;
   $('hud').classList.toggle('driving',driving);
-  for(const key of ['equip','fire','focus'])show(key,!driving&&mode!=='explore');
+  $('hud').classList.toggle('tank',tank);
+  for(const key of ['equip','focus'])show(key,!driving&&mode!=='explore');
+  show('fire',mode!=='explore');
+  $('fire').setAttribute('aria-label',tank?'Fire shell':'Pulse');
   show('dash',driving);show('brake',driving);show('jump',!driving);
   const name=driving && world.cars[p.car].model.name;
   show('modelName',!!name);
@@ -202,8 +208,12 @@ function feedback(p,dt) {
     chirp(160,p.car>=0?420:95,.16,.06);
   }
   if(p.car>=0) {
-    if(p.speed>1 && performance.now()>orbitUntil)orbit*=Math.exp(-dt*5);
+    // The view swings back behind a moving car unless the driver is aiming; a turret stays where it was laid.
+    const aiming=mouseFire||!!firePointer||keys.has('KeyF')||performance.now()<orbitUntil;
+    if(!tankAt(p) && p.speed>1 && !aiming)orbit*=Math.exp(-dt*5);
+    input.aim=orbit;
     p.yaw=p.heading+orbit;
+    p.pitch=input.pitch;
   }
   if(p.zone!==previousZone) {
     previousZone=p.zone;
@@ -474,6 +484,8 @@ function networkCars(poses,k) {
     carCondition(world,car,state.hp,state.returnAt);
     for(const key of ['x','y','z','yaw','tilt','bank','speed','steer','travel'])
       car[key]+=(state[key]-car[key])*factor;
+    car.turret+=wrapAngle(state.turret-car.turret)*factor;
+    car.course=car.yaw-state.drift;
     alignCar(car);
   });
 }
@@ -618,7 +630,7 @@ function networkStep(dt) {
       p[a]+=(update[a]-p[a])*k;
     if(p.car>=0) {
       const car=world.cars[p.car];
-      p.x=car.x;p.y=car.y;p.z=car.z;p.yaw=p.heading=car.yaw;
+      p.x=car.x;p.y=car.y;p.z=car.z;p.heading=car.yaw;
     } else if (p.id===id) {
       p.pitch=input.pitch;p.yaw=input.yaw;
       // Pose the local hands immediately; the server alone awards tags.
@@ -639,7 +651,8 @@ function gameEvent(e) {
     if(e.zone!==me().zone)return;
     view.blast(e);
     boomSound();
-    if(e.player===id && e.source!=='missile')toast(e.source==='boom'?'ChasquiBoom!':'Car destroyed');
+    if(e.player===id && (e.source==='boom'||e.source==='wreck'))
+      toast(e.source==='boom'?'ChasquiBoom!':e.radius>5?'Tank destroyed':'Car destroyed');
     return;
   }
   if(e.type==='pickup') {
@@ -663,7 +676,7 @@ function pulse(e) {
   if(!p)return;
   p.draw=1;
   view.pulse(e,p);
-  if(e.blaster==='sniper'||e.blaster==='bazooka')boomSound(e.blaster,p.id===id?.81:.25);
+  if(e.blaster==='sniper'||e.blaster==='bazooka'||e.blaster==='shell')boomSound(e.blaster,p.id===id?.81:.25);
   else {
     const pitch=e.blaster==='volt'?1210:e.blaster==='nova'?405:860;
     chirp(pitch,pitch*.2,e.blaster==='nova'?.21:.128,p.id===id?.055:.016);
@@ -693,7 +706,7 @@ function damageFeedback(e) {
   }
   if(!to)return;
   const source={car:'Car KO',wreck:'Car KO',trap:'Flux KO',boom:'ChasquiBoom KO',
-    missile:'Bazooka KO',sniper:'Barrett KO'}[e.source]??'KO';
+    missile:'Bazooka KO',sniper:'Barrett KO',shell:'Tank shell KO'}[e.source]??'KO';
   if(e.hit===id) {
     damageUntil=performance.now()+280;
     chirp(215,72,.235,.07);
@@ -796,7 +809,7 @@ function equip() {
 }
 
 function selectSlot(slot) {
-  if(!active()||mode==='explore'||me().car>=0)return;
+  if(!active()||mode==='explore'||tankAt(me()))return;
   const kind=BLASTER_SLOTS[slot-1];
   if(ammoFor(me(),kind)===undefined)return toast(`Collect ${BLASTERS[kind].name} first`);
   input.select=slot;
@@ -855,7 +868,7 @@ const slots=BLASTER_SLOTS.map((kind,index)=>{
 });
 
 function inventoryHud(p) {
-  show('inventory',p.car<0 && !p.respawnAt && Object.keys(p.reserve).length>0);
+  show('inventory',!tankAt(p) && !p.respawnAt && Object.keys(p.reserve).length>0);
   if($('inventory').hidden)return;
   for(const {button,count,kind} of slots) {
     const ammo=ammoFor(p,kind),missing=ammo===undefined;
@@ -876,9 +889,13 @@ function emptyHint() {
 }
 
 function trigger() {
-  if(!active()||mode==='explore'||me().car>=0)return;
-  if(!me().ammo)return emptyHint();
-  input.draw=true;input.tap=true;
+  if(!active()||mode==='explore')return;
+  const p=me(),driving=p.car>=0;
+  if(!tankAt(p) && !p.ammo)return emptyHint();
+  // Drivers fire from the seat; keep their aim off-centre while the trigger is in use.
+  if(driving)orbitUntil=performance.now()+2600;
+  else input.draw=true;
+  input.tap=true;
   input.touch=!!firePointer||touch.matches;
   input.fire=!!firePointer||mouseFire||keys.has('KeyF');
   if(input.touch)tipUntil=0;
@@ -909,11 +926,14 @@ function interact() {
 }
 
 function look(x,y,amount) {
-  if(me().car>=0) {
+  const p=me();
+  if(p.car>=0) {
     if(x) {
-      orbit=clamp(orbit+x*amount,-Math.PI,Math.PI);
-      orbitUntil=performance.now()+750;
+      orbit=wrapAngle(orbit+x*amount);
+      orbitUntil=Math.max(orbitUntil,performance.now()+750);
     }
+    input.pitch=clamp(input.pitch-y*amount,-.78,tankAt(p)?.22:.14);
+    input.aim=orbit;
     return;
   }
   if(input.focus && me().blaster==='sniper')amount*=.39;
@@ -1073,7 +1093,8 @@ function readControls(dt,immediate=false) {
   input.brake=driving&&(brakePointer!=null||keys.has('Space'));
   $('brake').classList.toggle('held',input.brake);
   input.touch=!!firePointer||touch.matches;
-  input.fire=input.draw&&(mouseFire||!!firePointer||keys.has('KeyF'));
+  input.fire=(input.draw||driving&&mode!=='explore')&&(mouseFire||!!firePointer||keys.has('KeyF'));
+  if(driving)input.aim=orbit;
   if(mode==='online'&&(immediate||performance.now()-onlineFrame>32))sendControls();
 }
 
@@ -1127,8 +1148,15 @@ function drawRadar(p) {
   if(p.zone==='park')for(const [i,car] of world.cars.entries()){
     if(!car.hp||world.players.some(q=>q.car===i))continue;
     radar.save();radar.translate((car.x-p.x)*k,(p.y-car.y)*k);radar.rotate(car.yaw);
-    radar.fillStyle='#fff9e4';radar.beginPath();radar.roundRect(-5,-9,10,18,3);radar.fill();
-    radar.fillStyle='#173033';radar.fillRect(-4,-5,8,4);radar.fillRect(-4,4,8,2);radar.restore();
+    if(car.model.kind==='tank') {
+      radar.fillStyle='#d9d3a6';radar.beginPath();radar.roundRect(-8,-12,16,24,2);radar.fill();
+      radar.fillStyle='#173033';radar.beginPath();radar.arc(0,1,4.5,0,Math.PI*2);radar.fill();
+      radar.rotate(car.turret);radar.fillRect(-1.5,-15,3,14);
+    } else {
+      radar.fillStyle='#fff9e4';radar.beginPath();radar.roundRect(-5,-9,10,18,3);radar.fill();
+      radar.fillStyle='#173033';radar.fillRect(-4,-5,8,4);radar.fillRect(-4,4,8,2);
+    }
+    radar.restore();
   }
   for(const item of level.items)if(item.zone===p.zone && available(world,item)){
     const x=(item.x-p.x)*k,y=(p.y-item.y)*k;
@@ -1197,17 +1225,32 @@ function hud(now) {
   const sceneName=sky?'Sky Court':'Kfar Saba';
   shieldHud(p,now);
   show('health',versus);
-  show('ammo',mode!=='explore'&&!driving&&!p.respawnAt);
+  const cannon=tankAt(p);
+  show('ammo',mode!=='explore'&&!p.respawnAt);
   inventoryHud(p);
   for(const name of ['crouch','crawl']) {
     const pressed=String(p.stance===name);
     if($(name).getAttribute('aria-pressed')!==pressed)$(name).setAttribute('aria-pressed',pressed);
   }
   const capacity=BLASTERS[p.blaster].capacity;
-  show('cycle',p.slowCycle && p.cooldown>0 && p.ammo>0);
-  if(!$('cycle').hidden)$('cycle').style.transform=`scaleX(${clamp(1-p.cooldown/p.slowCycle,0,1)})`;
-  if($('ammo').getAttribute('aria-valuenow')!==String(p.ammo) || $('ammo').getAttribute('aria-valuemax')!==String(capacity)) {
+  text('ammoLabel',cannon?'Cannon':'Ammo');
+  if(cannon) {
+    // Shells are unlimited; the meter shows the slow reload instead.
+    const loading=p.cooldown>0;
+    show('cycle',loading);
+    if(loading)$('cycle').style.transform=`scaleX(${clamp(1-p.cooldown/SHELL.interval,0,1)})`;
+    text('supply',loading?'Loading':'Ready');
+    $('ammo').removeAttribute('aria-valuenow');
+    $('ammo').setAttribute('aria-valuetext',loading?'Cannon loading':'Cannon ready');
+    $('ammo').classList.toggle('low',loading);
+    $('fire').classList.toggle('empty',loading);
+  } else {
+    show('cycle',p.slowCycle && p.cooldown>0 && p.ammo>0);
+    if(!$('cycle').hidden)$('cycle').style.transform=`scaleX(${clamp(1-p.cooldown/p.slowCycle,0,1)})`;
+  }
+  if(!cannon && ($('ammo').getAttribute('aria-valuenow')!==String(p.ammo) || $('ammo').getAttribute('aria-valuemax')!==String(capacity))) {
     $('ammo').setAttribute('aria-valuenow',p.ammo);
+    $('ammo').removeAttribute('aria-valuetext');
     $('ammo').setAttribute('aria-valuemax',capacity);
     $('ammo').classList.toggle('low',p.ammo<=capacity/4);
     $('fire').classList.toggle('empty',!p.ammo);
@@ -1238,10 +1281,10 @@ function hud(now) {
   if($('useIcon').getAttribute('href')!==icon)$('useIcon').setAttribute('href',icon);
   show('use',atDoor||nearCar);
   if(driving) {
-    const {speed,hp}=world.cars[p.car];
+    const {speed,hp,model}=world.cars[p.car];
     text('speed',String(Math.round(Math.abs(speed)*3.6)));
     text('gear',Math.abs(speed)<.14?'P':speed>0?'D':'R');
-    const condition=Math.ceil(100*hp/CAR_HP);
+    const condition=Math.ceil(100*hp/vehicleArmour(model));
     if($('condition').getAttribute('aria-valuenow')!==String(condition)) {
       $('condition').setAttribute('aria-valuenow',condition);
       $('condition').classList.toggle('low',condition<=35);
@@ -1259,7 +1302,7 @@ function hud(now) {
     $('loadout').style.color=ITEM_COLORS[p.blaster];
   }
   if($('focus').getAttribute('aria-pressed')!==String(input.focus))$('focus').setAttribute('aria-pressed',String(input.focus));
-  const reticle=!driving && !p.respawnAt && mode!=='explore' && (p.hasBoom||touch.matches||input.draw||p.draw>.3);
+  const reticle=!p.respawnAt && mode!=='explore' && (driving||p.hasBoom||touch.matches||input.draw||p.draw>.3);
   const optic=active()?scopeProgress(p):0,scoped=optic>.01;
   show('optic',scoped);
   if(scoped)$('optic').style.opacity=String(optic);
@@ -1267,7 +1310,10 @@ function hud(now) {
   if(reticle) {
     const hit=target(world,p,input.touch||touch.matches);
     if(scoped)$('optic').classList.toggle('locked',hit.id!==null);
-    $('cross').classList.toggle('ready',!input.draw);
+    // In the tank the reticle stays small until the turret is laid on it and the gun is loaded.
+    const car=driving&&world.cars[p.car];
+    const laying=cannon&&(p.cooldown>0||Math.abs(wrapAngle(p.yaw-car.yaw-car.turret))>.06);
+    $('cross').classList.toggle('ready',driving?laying:!input.draw);
     $('cross').classList.toggle('locked',hit.id!==null);
     $('cross').classList.toggle('bird',hit.kind==='bird');
   }
@@ -1275,7 +1321,10 @@ function hud(now) {
   const waiting=versus&&world.players.length<2;
   show('tip',!p.respawnAt && !scoped && (touch.matches?now>=noticeUntil && (waiting||now<tipUntil&&!p.rush)&&
     (mode!=='online'||innerWidth>innerHeight):now<tipUntil||waiting||sky&&!versus));
-  text('tip',driving?(touch.matches?'Steer with the pad. Pull back to reverse.':'W / S  Drive   ·   A / D  Steer   ·   Space  Brake'):
+  text('tip',driving?(cannon?(touch.matches?'Pivot with the pad. Drag to lay the turret, tap gold to fire.':
+      'W / S  Drive   ·   A / D  Pivot   ·   Mouse  Turret   ·   Click  Fire shell'):
+    touch.matches?'Steer with the pad. Drag to aim, tap gold to shoot.':
+      'W / S  Drive   ·   A / D  Steer   ·   Space  Brake / drift   ·   Click  Shoot'):
     world.charge?'Move out of the ring or tag the charging bot':
     touch.matches?(waiting?'Invite a friend to start':mode==='explore'?'Push farther to sprint':'Hold and drag the gold button to aim and tag'):
     waiting?'Invite a friend to start  ·  I':sky&&!versus?'Q at any lift to return to the park':

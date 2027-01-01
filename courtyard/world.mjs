@@ -1,5 +1,5 @@
 // Coordinates are shared with Blender: x/y on the ground, z above it. Angles in radians.
-export const PROTOCOL = 10;
+export const PROTOCOL = 11;
 export const CHAT_LIMIT = 160;
 export const CHARACTERS = ['Earl','Victor','Noa','Rafi'];
 export const CAPACITY = CHARACTERS.length;
@@ -22,6 +22,18 @@ export const BLASTERS = {
   bazooka:{name:'Bazooka',interval:1.9,damage:CAR_HP,reach:88,capacity:3,color:'#c1d789',speed:17,burst:4.6}
 };
 export const BLASTER_SLOTS=Object.keys(BLASTERS);
+// The tank's cannon reloads slowly and traverses its turret toward the driver's aim before each shot.
+export const SHELL={name:'120 mm shell',interval:2.7,speed:46,reach:130,burst:4.4,traverse:1.85,color:'#ffcf7a'};
+// Only bazooka missiles breach the tank, and it takes five of them.
+export const TANK_HP=5*BLASTERS.bazooka.damage;
+export const vehicleArmour=model=>model?.kind==='tank'?TANK_HP:CAR_HP;
+// Road cars fade their torque toward the top speed; tanks creep off briskly but top out at a walk-run pace.
+const CAR_DRIVE={power:13.2,top:16.5,reverse:6.3,back:10.5,brake:28,counter:18,coast:2.9,drag:.009,
+  wheelbase:2.72,lock:.62,grip:15,steer:10};
+const TANK_DRIVE={power:6,top:5.6,reverse:2.8,back:4.2,brake:9,counter:8,coast:3.6,drag:.02,turn:.74,steer:5};
+export const wrapAngle=a=>Math.atan2(Math.sin(a),Math.cos(a));
+// Front-wheel angle: full lock when parking, less at speed. Tanks steer with their tracks instead.
+export const steerAngle=car=>car.model.kind==='tank'?0:car.steer*CAR_DRIVE.lock/(1+car.speed*car.speed/260);
 export const ITEM_COLORS={
   volt:BLASTERS.volt.color,nova:BLASTERS.nova.color,sniper:BLASTERS.sniper.color,bazooka:BLASTERS.bazooka.color,
   health:'#5bffbc',trap:'#ff6597',ammo:'#ffe253',boom:'#fffdf2'
@@ -157,14 +169,14 @@ function obstructed(level,x,y,z,r,up) {
 }
 
 export function emptyInput(yaw=.98,pitch=-.057) {
-  return {forward:0,right:0,yaw,pitch,run:false,jump:false,draw:false,focus:false,fire:false,tap:false,use:false,brake:false,
+  return {forward:0,right:0,yaw,pitch,aim:0,run:false,jump:false,draw:false,focus:false,fire:false,tap:false,use:false,brake:false,
     trap:false,toss:false,touch:false,select:0,stance:''};
 }
 
 export function validInput(data) {
   return !!data && typeof data==='object' && !Array.isArray(data)
-    && ['forward','right','yaw','pitch'].every(k=>Number.isFinite(data[k]))
-    && abs(data.forward)<=1 && abs(data.right)<=1 && abs(data.yaw)<1e5 && abs(data.pitch)<=1.31
+    && ['forward','right','yaw','pitch','aim'].every(k=>Number.isFinite(data[k]))
+    && abs(data.forward)<=1 && abs(data.right)<=1 && abs(data.yaw)<1e5 && abs(data.pitch)<=1.31 && abs(data.aim)<=3.15
     && Number.isInteger(data.select) && data.select>=0 && data.select<=BLASTER_SLOTS.length
     && typeof data.stance==='string' && (!data.stance||Object.hasOwn(stances,data.stance))
     && ['run','jump','draw','focus','fire','tap','use','brake','trap','toss','touch'].every(k=>typeof data[k]==='boolean');
@@ -188,7 +200,7 @@ function player(world,id,name,slot) {
   const [x,y,angle]=area.starts[slot];
   const {yaw,pitch}=emptyInput(angle,versus?-.022:undefined);
   return {id,name,slot,...position(versus?'sky':'park',x,y,elevation(area,x,y),yaw,pitch),
-    tags:0,shieldUntil:0,travelUntil:0,cooldown:0,slowCycle:0,blaster:'pulse',ammo:BLASTERS.pulse.capacity,
+    tags:0,shieldUntil:0,travelUntil:0,cooldown:0,slowCycle:0,hintAt:0,blaster:'pulse',ammo:BLASTERS.pulse.capacity,
     reserve:{},hasTrap:false,hasBoom:false,...(versus?{health:MAX_HEALTH,respawnAt:0}:{})};
 }
 
@@ -336,11 +348,12 @@ export function move(level,p,input,dt) {
   p.viewZ+=(p.z-p.viewZ)*(1-Math.exp(-dt*(p.grounded?16:25)));
 }
 
-// Distance to the first piece of solid scenery along a view or light ray.
+// Distance to the first piece of solid scenery along a view or light ray. ignore may be one block or a pair.
 export function trace(level,o,d,length,margin=.035,ignore=null,contact=null,throughBrush=false) {
-  let limit=length;
+  let limit=length,other=null;
+  if(Array.isArray(ignore))[ignore,other]=ignore;
   for (const b of level.blocks) {
-    if(b===ignore || (throughBrush && b.brush))continue;
+    if(b===ignore || b===other || (throughBrush && b.brush))continue;
     const x=o[0]-b.x,y=o[1]-b.y;
     if (abs(x)>b.span+margin+limit || abs(y)>b.span+margin+limit) continue;
     let enter=0,exit=limit;
@@ -391,13 +404,13 @@ export function viewpoint(level,p) {
   const s=sin(p.yaw),c=cos(p.yaw),vert=sin(p.pitch);
   const dir=[s*cos(p.pitch),c*cos(p.pitch),vert];
   const lift=ease(p.draw),zoom=ease(p.focus)*lift;
-  const driving=p.car>=0;
+  const vehicle=level.cars?.[p.car],driving=p.car>=0,tank=vehicle?.model.kind==='tank';
   const side=driving?0:.61+.12*lift+.046*zoom;
-  const range=driving?6.65+.049*p.speed:(p.zone==='sky'?3.49-.38*lift:4.35-.64*lift)-1.43*zoom;
-  const focus=[p.x,p.y,p.viewZ+(driving?1.65:(1.8-.06*lift)*heightScale(p.low))];
+  const range=driving?(tank?8.6:6.65)+.049*p.speed:(p.zone==='sky'?3.49-.38*lift:4.35-.64*lift)-1.43*zoom;
+  const focus=[p.x,p.y,p.viewZ+(driving?(tank?2.75:1.65):(1.8-.06*lift)*heightScale(p.low))];
   const arm=[-dir[0]*range+c*side,-dir[1]*range-s*side,-dir[2]*range];
   const len=hypot(...arm);
-  const dist=max(.12,trace(level,focus,arm.map(v=>v/len),len,.136,level.cars?.[p.car],null,driving)-.032);
+  const dist=max(.12,trace(level,focus,arm.map(v=>v/len),len,.136,vehicle,null,driving)-.032);
   const eye=focus.map((v,i)=>v+arm[i]*(dist/len));
   return {eye,dir,dist};
 }
@@ -634,8 +647,11 @@ function visitTargets(world,p,zone,consider) {
 export function target(world,p,touch=false) {
   const level=areaFor(world.level,p);
   const {eye,dir}=viewpoint(level,p);
-  const contact={},origin={x:p.x,y:p.y,z:bodyZ(p,1.49)};
-  let distance=trace(level,eye,dir,BLASTERS[p.blaster].reach,.035,null,contact);
+  // Drivers aim over their own roof; their vehicle never blocks or absorbs their shots.
+  const vehicle=p.car>=0?world.cars[p.car]:null;
+  const reach=vehicle?.model.kind==='tank'?SHELL.reach:BLASTERS[p.blaster].reach;
+  const contact={},origin={x:p.x,y:p.y,z:vehicle?vehicle.top+.15:bodyZ(p,1.49)};
+  let distance=trace(level,eye,dir,reach,.035,vehicle,contact);
   let picked,nearby,bestOffset=Infinity;
   function consider(kind,id,x,y,z,radius) {
     const dx=x-eye[0],dy=y-eye[1],dz=z-eye[2];
@@ -647,7 +663,7 @@ export function target(world,p,touch=false) {
     // Only arcade targets get a small touch margin. Never override a direct tag.
     if(!direct && (!touch || kind==='player' || picked ||
         error>(width+min(kind==='bird'?.23:.48,.031*along))**2 || error>=bestOffset*along*along))return;
-    if(!inSight(level,origin,x,y,z,.035))return;
+    if(!inSight(level,origin,x,y,z,.035,vehicle))return;
     if(direct) {
       distance=along;
       picked={kind,id,end:[x,y,z]};
@@ -663,7 +679,7 @@ export function target(world,p,touch=false) {
   if(index>=0) {
     const driver=world.players.find(q=>q.car===index);
     if((!driver||opponent(world,p,driver)) && (end[0]-p.x)*dir[0]+(end[1]-p.y)*dir[1]>0 &&
-       inSight(level,origin,...end,.035,contact.block))return {kind:'car',id:index,end};
+       inSight(level,origin,...end,.035,vehicle?[contact.block,vehicle]:contact.block))return {kind:'car',id:index,end};
   }
   return nearby??{kind:'miss',id:null,end};
 }
@@ -672,7 +688,7 @@ const standardCar={width:1.9,length:4.44,height:1.54,front:[.8,1.36],rear:[.8,-1
 function parkedCar(level,[x,y,yaw,model=standardCar]) {
   const z=elevation(level,x,y);
   return {...orient([x,y,model.width/2,model.length/2,-yaw,z+model.height,z]),model,
-    yaw,z,tilt:0,bank:0,speed:0,steer:0,travel:0,hp:CAR_HP,returnAt:0};
+    yaw,course:yaw,z,tilt:0,bank:0,speed:0,steer:0,travel:0,turret:0,hp:vehicleArmour(model),returnAt:0};
 }
 
 // Keep car indices stable for the rigs and drivers, but remove destroyed boxes from all traces.
@@ -689,7 +705,7 @@ function returnCars(world) {
     const bay=parkedCar(world.level,world.level.parking[id]);
     if(world.players.some(p=>p.zone==='park' && !p.respawnAt && overlapsCircle(bay,p.x,p.y,.55)) ||
        world.cars.some(other=>other.hp && overlapsBox(bay,other)))continue;
-    carCondition(world,car,CAR_HP,0);
+    carCondition(world,car,bay.hp,0);
     Object.assign(car,bay);
   }
 }
@@ -713,25 +729,37 @@ function blast(world,owner,center,source,radius,events) {
       if(world.done)break;
     }
   }
-  if((source==='boom'||source==='missile') && zone==='park' && !world.done) {
-    const amount=source==='missile'?BLASTERS.bazooka.damage:80;
+  if((source==='boom'||source==='missile'||source==='shell') && zone==='park' && !world.done) {
+    const amount=source==='missile'?BLASTERS.bazooka.damage:source==='shell'?CAR_HP:80;
     for(const [id,car] of world.cars.entries()) {
       if(!car.hp || !overlapsCircle(car,x,y,radius) || abs(z-car.z)>radius)continue;
-      if(inSight(area,center,car.x,car.y,car.z+.75,.04,car))hitCar(world,owner,id,amount,events);
+      if(inSight(area,center,car.x,car.y,car.z+.75,.04,car))hitCar(world,owner,id,amount,events,source);
       if(world.done)break;
     }
   }
 }
 
-function hitCar(world,p,id,amount,events) {
-  const car=world.cars[id],driver=world.players.find(q=>q.car===id);
+function hitCar(world,p,id,amount,events,source='pulse') {
+  const car=world.cars[id],driver=world.players.find(q=>q.car===id),tank=car.model.kind==='tank';
   if(!car.hp || (driver && !opponent(world,p,driver,'park')))return;
+  if(tank && source!=='missile') {
+    if(world.time>=p.hintAt) {
+      p.hintAt=world.time+3;
+      events.push({type:'notice',player:p.id,message:'The armour holds · only bazooka missiles breach a tank'});
+    }
+    return;
+  }
   const hp=max(0,car.hp-amount);
-  carCondition(world,car,hp,hp?0:world.time+12);
-  if(driver)damage(world,p,driver,hp?amount:MAX_HEALTH,hp?'pulse':'wreck',events);
+  carCondition(world,car,hp,hp?0:world.time+(tank?20:12));
+  // A tank shields its crew until the fifth missile breaches it.
+  if(driver && (!tank || !hp))damage(world,p,driver,hp?amount:MAX_HEALTH,hp?'pulse':'wreck',events);
   if(!hp) {
     car.speed=car.steer=0;
-    blast(world,p,{zone:'park',x:car.x,y:car.y,z:car.z+.82},'wreck',4,events);
+    blast(world,p,{zone:'park',x:car.x,y:car.y,z:car.z+.82},'wreck',tank?6:4,events);
+  } else if(tank) {
+    const left=Math.ceil(hp/BLASTERS.bazooka.damage);
+    events.push({type:'notice',player:p.id,message:`Tank armour · ${left} missile${left===1?'':'s'} left`});
+    if(driver)events.push({type:'notice',player:driver.id,message:`Armour breached · ${left} hit${left===1?'':'s'} left`});
   } else if(!driver) {
     events.push({type:'notice',player:p.id,message:`Car · ${Math.ceil(100*hp/CAR_HP)}%`});
   }
@@ -769,8 +797,10 @@ function pedestrianAt(world,x,y,except) {
 
 function exitCar(world,p) {
   const car=world.cars[p.car],level=world.level;
-  for(const [across,along] of [[-1.55,0],[1.55,0],[-1.55,-1.3],[1.55,-1.3],[0,-2.85],[0,2.85]]) {
-    const x=car.x+across*car.c-along*car.s,y=car.y+across*car.s+along*car.c;
+  // Doors sit 60 cm outside any hull; a standard car keeps its original exit points.
+  const across=car.w+.6,along=car.d+.63,rear=-1.3*car.d/2.22;
+  for(const [a,b] of [[-across,0],[across,0],[-across,rear],[across,rear],[0,-along],[0,along]]) {
+    const x=car.x+a*car.c-b*car.s,y=car.y+a*car.s+b*car.c;
     const z=elevation(level,x,y);
     if(z>car.z+.35 || obstructed(level,x,y,z+.06,radius,1.8) ||
        pedestrianAt(world,x,y,p) || !clearDoor(level,car,x,y,z))continue;
@@ -843,20 +873,56 @@ function canDrive(level,car,next,dt) {
     && !level.doors.some(([x,y])=>overlapsCircle(next,x,y,radius));
 }
 
+// Longitudinal speed: torque fading toward the top speed, engine braking, drag, slope and tyre scrub.
+function throttle(car,spec,input,dt) {
+  const v=car.speed,f=input.forward,scrub=6*abs(sin(wrapAngle(car.yaw-car.course)));
+  let push=-5.9*sin(car.tilt),stop=spec.drag*v*v+scrub;
+  if(input.brake)stop+=abs(car.steer)>.35&&abs(v)>5&&spec===CAR_DRIVE?9:spec.brake;
+  else if(f*v<0)stop+=spec.counter;
+  else if(f>0)push+=f*spec.power*max(0,1-(v/spec.top)**3);
+  else if(f<0)push+=f*spec.back*max(0,1-(-v/spec.reverse)**4);
+  stop+=f&&!input.brake?.25:spec.coast;
+  const next=v+push*dt;
+  return next>0?max(0,next-stop*dt):min(0,next+stop*dt);
+}
+
+function turnToward(angle,goal,step) {
+  return wrapAngle(angle+clamp(wrapAngle(goal-angle),-step,step));
+}
+
 function drive(world,p,input,dt,events) {
-  const car=world.cars[p.car];
+  const car=world.cars[p.car],tank=car.model.kind==='tank',spec=tank?TANK_DRIVE:CAR_DRIVE;
   p.cooldown=max(0,p.cooldown-dt);
-  const goal=input.brake?0:input.forward*(input.forward<0?6:16);
-  const rate=input.brake?28:!goal?6.8:goal*car.speed<0?18:10.5;
-  car.speed+=clamp(goal-car.speed,-rate*dt,rate*dt);
-  car.steer+=(input.right-car.steer)*(1-Math.exp(-dt*10));
-  if(car.speed) {
-    const distance=car.speed*dt;
-    const yaw=car.yaw+car.steer*clamp(car.speed*.31,-2.28,2.28)*dt;
-    const next={...car,yaw,c:cos(yaw),s:-sin(yaw),travel:car.travel+distance};
-    next.x-=next.s*distance;next.y+=next.c*distance;
+  const aim=clamp(input.aim,-Math.PI,Math.PI);
+  if(tank)car.turret=turnToward(car.turret,aim,SHELL.traverse*dt);
+  car.speed=throttle(car,spec,input,dt);
+  car.steer+=(input.right-car.steer)*(1-Math.exp(-dt*spec.steer));
+  const v=car.speed;
+  // Tracks pivot in place. Wheels follow a bicycle model: less lock at speed, capped by tyre grip,
+  // and the handbrake lets the tail swing wide while the car keeps sliding along its old course.
+  let spin,grip=30;
+  if(tank)spin=car.steer*spec.turn*(1-.3*abs(v)/spec.top)*(v<-.3?-1:1);
+  else {
+    const slide=input.brake && abs(v)>5;
+    const want=v*Math.tan(steerAngle(car))/spec.wheelbase*(slide?1.6:1);
+    const limit=spec.grip*(slide?1.8:1)/max(1,abs(v));
+    spin=clamp(want,-limit,limit);
+    grip=slide?2.4:13;
+  }
+  if(v||abs(spin)>1e-4) {
+    const distance=v*dt;
+    const yaw=car.yaw+spin*dt;
+    const course=yaw-wrapAngle(yaw-car.course)*Math.exp(-dt*grip);
+    const next={...car,yaw,course,c:cos(yaw),s:-sin(yaw),travel:car.travel+distance};
+    next.x+=sin(course)*distance;next.y+=cos(course)*distance;
     const contacts=world.players.filter(q=>q.zone==='park' && !q.respawnAt && !q.away && q.car<0 &&
       q.z<next.top && bodyZ(q,1.76)>next.bottom && overlapsCircle(next,q.x,q.y,radius));
+    // A moving tank rolls over parked cars instead of stopping at them.
+    if(tank && abs(v)>.8)for(const [id,other] of world.cars.entries()) {
+      if(other===car || !other.hp || !overlapsBox(next,other) || next.bottom>other.top || next.top<other.bottom)continue;
+      hitCar(world,p,id,CAR_HP,events,'crush');
+      if(world.done)return;
+    }
     if(canDrive(world.level,car,next,dt) && contacts.every(q=>opponent(world,p,q))) {
       Object.assign(car,next);
       for(const q of contacts) {
@@ -869,11 +935,46 @@ function drive(world,p,input,dt,events) {
           tagBot(world,p,bot,'car',events);
         if(world.done)break;
       }
-    } else car.speed=0;
+    } else {
+      car.speed=0;
+      car.course=car.yaw;
+    }
   }
   p.x=car.x;p.y=car.y;p.z=car.z;
   p.viewZ+=(p.z-p.viewZ)*(1-Math.exp(-dt*12));
-  p.yaw=p.heading=car.yaw;p.speed=abs(car.speed);
+  p.heading=car.yaw;p.yaw=car.yaw+aim;p.speed=abs(car.speed);
+  p.pitch=clamp(input.pitch,-.78,tank?.22:.14);
+}
+
+// The muzzle follows the hull, the turret traverse and the barrel elevation.
+export function muzzle(car,pitch=0) {
+  const {turret:[ry],gun:[gy,gz],barrel}=car.model;
+  const yaw=car.yaw+car.turret,e=clamp(pitch,-.14,.32);
+  const fx=sin(car.yaw),fy=cos(car.yaw),tx=sin(yaw),ty=cos(yaw);
+  const dir=[tx*cos(e),ty*cos(e),sin(e)];
+  const x=car.x+fx*ry+tx*(gy-ry),y=car.y+fy*ry+ty*(gy-ry),z=car.z+gz;
+  return {origin:[x+dir[0]*barrel,y+dir[1]*barrel,z+dir[2]*barrel],dir,yaw,elevation:e};
+}
+
+function fireCannon(world,p,input,events) {
+  const car=world.cars[p.car];
+  if(!(input.tap||input.fire))return;
+  if(p.cooldown>0){input.tap=false;return;}
+  // Keep a tap queued while the turret is still swinging onto the aim.
+  if(abs(wrapAngle(p.yaw-car.yaw-car.turret))>.06)return;
+  input.tap=false;
+  p.cooldown=SHELL.interval;
+  if(world.mode==='versus')p.shieldUntil=0;
+  const hit=target(world,p,input.touch);
+  const barrel=muzzle(car,p.pitch),[ox,oy,oz]=barrel.origin;
+  const dx=hit.end[0]-ox,dy=hit.end[1]-oy,dz=hit.end[2]-oz,flat=hypot(dx,dy);
+  // Aim at the reticle's point when the barrel can reach it; otherwise fly straight down the bore.
+  const bearing=abs(wrapAngle(atan2(dx,dy)-barrel.yaw));
+  const e=clamp(atan2(dz,flat),-.2,.34);
+  const dir=flat>2&&bearing<.12?[dx/flat*cos(e),dy/flat*cos(e),sin(e)]:barrel.dir;
+  world.missiles.push({owner:p.id,zone:'park',origin:barrel.origin,dir,start:world.time,kind:'shell',vehicle:p.car});
+  events.push({type:'pulse',round:world.round,player:p.id,zone:'park',kind:'shell',
+    hit:null,time:world.time,blaster:'shell'});
 }
 
 export function available(world,item) {
@@ -931,30 +1032,31 @@ function collect(world,p,events) {
 }
 
 function launchMissile(world,p,end) {
-  const origin=[p.x+.28*cos(p.yaw),p.y-.28*sin(p.yaw),bodyZ(p,1.55)];
+  const car=p.car>=0?world.cars[p.car]:null;
+  const origin=car?[p.x,p.y,car.top+.32]:[p.x+.28*cos(p.yaw),p.y-.28*sin(p.yaw),bodyZ(p,1.55)];
   const delta=end.map((v,i)=>v-origin[i]);
   const length=hypot(...delta);
   const dir=length>.01?delta.map(v=>v/length):viewpoint(areaFor(world.level,p),p).dir;
-  world.missiles.push({owner:p.id,zone:p.zone,origin,dir,start:world.time});
+  world.missiles.push({owner:p.id,zone:p.zone,origin,dir,start:world.time,kind:'missile',vehicle:p.car});
 }
 
+const flight=m=>m.kind==='shell'?SHELL:BLASTERS.bazooka;
 // The snapshot contains a fixed flight path, never a chosen victim. Only the simulation resolves contact.
 export function missilePoint(m,time) {
-  const {speed,reach}=BLASTERS.bazooka;
+  const {speed,reach}=flight(m);
   const distance=clamp((time-m.start)*speed,0,reach);
   return m.origin.map((v,i)=>v+m.dir[i]*distance);
 }
 
 function moveMissiles(world,events,dt) {
-  const {speed,reach,burst}=BLASTERS.bazooka;
   for(let j=world.missiles.length-1;j>=0;j--) {
-    const m=world.missiles[j],area=areaFor(world.level,m);
+    const m=world.missiles[j],area=areaFor(world.level,m),{speed,reach,burst}=flight(m);
     const owner=world.players.find(q=>q.id===m.owner);
     if(!owner){world.missiles.splice(j,1);continue;}
     const start=missilePoint(m,world.time-dt);
     const remaining=reach-(world.time-dt-m.start)*speed;
     const step=min(remaining,speed*dt);
-    let distance=trace(area,start,m.dir,step,.12),bird=null;
+    let distance=trace(area,start,m.dir,step,.12,m.vehicle>=0?world.cars[m.vehicle]:null),bird=null;
     visitTargets(world,owner,m.zone,(kind,id,x,y,z,r)=>{
       const dx=x-start[0],dy=y-start[1],dz=z-start[2];
       const along=dx*m.dir[0]+dy*m.dir[1]+dz*m.dir[2];
@@ -971,7 +1073,7 @@ function moveMissiles(world,events,dt) {
     if(distance===step && step<remaining && x>left && x<right && y>near && y<far && z>floor)continue;
     world.missiles.splice(j,1);
     if(bird!==null)world.flights[bird]=world.time;
-    blast(world,owner,{zone:m.zone,x,y,z:max(floor,z)},'missile',burst,events);
+    blast(world,owner,{zone:m.zone,x,y,z:max(floor,z)},m.kind==='shell'?'shell':'missile',burst,events);
     if(world.done)break;
   }
 }
@@ -1042,6 +1144,7 @@ function triggerTraps(world,events) {
     const inside=q=>hypot(q.x-trap.x,q.y-trap.y)<=TRAP_RADIUS;
     if(world.mode==='versus') {
       const victim=world.players.find(q=>opponent(world,owner,q,trap.zone) && abs(q.z-trap.z)<.6 &&
+        (q.car<0 || world.cars[q.car].model.kind!=='tank') &&
         (q.car>=0?overlapsCircle(world.cars[q.car],trap.x,trap.y,TRAP_RADIUS):inside(q)) &&
         inSight(area,center,q.x,q.y,bodyZ(q,.8),.05,world.cars[q.car]));
       if(!victim)continue;
@@ -1078,8 +1181,9 @@ export function addPlayer(world,id,name) {
 
 export function restart(world) {
   world.cars.forEach((c,i)=>{
-    carCondition(world,c,CAR_HP,0);
-    Object.assign(c,parkedCar(world.level,world.level.parking[i]));
+    const bay=parkedCar(world.level,world.level.parking[i]);
+    carCondition(world,c,bay.hp,0);
+    Object.assign(c,bay);
   });
   world.bots=world.mode==='coop'||world.mode==='solo'?slots.map((_,id)=>({id,tagged:false})):[];
   world.flights=world.level.pigeons.map(()=>-1);
@@ -1113,8 +1217,10 @@ export function tick(world,inputs,dt=STEP) {
     }
     if (!input||p.away)continue;
     if(input.use)interact(world,p,input,events);
-    if(p.car>=0)drive(world,p,input,dt,events);
-    else {
+    if(p.car>=0) {
+      drive(world,p,input,dt,events);
+      if(input.select && p.car>=0 && world.mode!=='explore' && world.cars[p.car].model.kind!=='tank')selectBlaster(p,input,events);
+    } else {
       const area=areaFor(world.level,p);
       if(input.stance||input.jump)changeStance(area,p,input,events);
       move(area,p,input,dt);
@@ -1137,10 +1243,17 @@ export function tick(world,inputs,dt=STEP) {
   if(world.done)return events;
   for (const p of world.players) {
     const input=inputs.get(p.id);
-    if (!input||p.away||p.respawnAt||p.car>=0||world.mode==='explore')continue;
+    if (!input||p.away||p.respawnAt||world.mode==='explore')continue;
+    if(p.car>=0 && world.cars[p.car].model.kind==='tank') {
+      fireCannon(world,p,input,events);
+      if(world.done)break;
+      continue;
+    }
     if(!p.ammo || (p.cooldown>0 && p.slowCycle)){input.tap=false;continue;}
-    if (!input.draw) input.tap=false;
-    if (p.draw<1 || p.cooldown>0 || !(input.tap||input.fire))continue;
+    // Drivers shoot from the hip through the open window; on foot the blaster must be raised first.
+    const driving=p.car>=0;
+    if (!input.draw && !driving) input.tap=false;
+    if ((!driving && p.draw<1) || p.cooldown>0 || !(input.tap||input.fire))continue;
     input.tap=false;
     const blaster=BLASTERS[p.blaster];
     p.ammo--;
@@ -1160,7 +1273,7 @@ export function tick(world,inputs,dt=STEP) {
     if (hit.kind==='bird') {
       world.flights[hit.id]=world.time;
     } else if(hit.kind==='car') {
-      hitCar(world,p,hit.id,blaster.damage,events);
+      hitCar(world,p,hit.id,blaster.damage,events,'pulse');
     } else if (hit.kind==='player') {
       const other=world.players.find(q=>q.id===hit.id);
       damage(world,p,other,blaster.damage,p.blaster==='sniper'?'sniper':'pulse',events);
@@ -1175,7 +1288,8 @@ export function tick(world,inputs,dt=STEP) {
 }
 
 export function snapshot({players,cars,bots,flights,itemTimes,traps,booms,missiles,time,done,round,mode,winner}) {
-  const poses=cars.map(({x,y,z,yaw,tilt,bank,speed,steer,travel,hp,returnAt})=>({x,y,z,yaw,tilt,bank,speed,steer,travel,hp,returnAt}));
+  const poses=cars.map(({x,y,z,yaw,course,tilt,bank,speed,steer,travel,turret,hp,returnAt})=>
+    ({x,y,z,yaw,tilt,bank,speed,steer,travel,turret,drift:wrapAngle(yaw-course),hp,returnAt}));
   const bags=booms.map(({owner,zone,x,y,z,start,burstAt,landed})=>({owner,zone,x,y,z,start,burstAt,landed}));
   return {type:'state',players,cars:poses,bots,flights,itemTimes,traps,booms:bags,missiles,
     time,done,round,mode,winner,host:players[0]?.id};

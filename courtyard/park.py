@@ -1023,28 +1023,6 @@ def coachwork(sections,color,mat='coachwork',soft=True):
     geo(sections[-1],[tuple(reversed(range(n)))],color,mat)
 
 
-def wheel(root,side,end,spokes):
-    x,y,z=side*.81,end*1.36,.338
-    name=('front' if end>0 else 'rear')+('Right' if side>0 else 'Left')
-    with moving_part(circuit,root,name,(x,y,z)):
-        def disc(start,stop,r,color,outer=None):
-            pipe((x+start*side,y,z),(x+stop*side,y,z),r,color,sides=24,end=outer)
-        disc(-.11,.075,.338,'1B2126')
-        disc(.075,.112,.338,'272B30',.302)
-        disc(.112,.118,.302,'1C2025',.236)
-        disc(.118,.123,.232,'D8DDDF')
-        disc(.123,.125,.207,'222831')
-        disc(.125,.127,.16,'6E7375')
-        for j in range(spokes):
-            a=tau*j/spokes
-            for k in [-1,1]:
-                b=a+.128*k
-                beam((x+side*.134,y+.054*cos(a),z+.054*sin(a)),
-                     (x+side*.13,y+.217*cos(b),z+.217*sin(b)),.025,.019,'D1D7D8')
-        disc(.127,.151,.062,'C0C7CA')
-        disc(.151,.154,.034,'303741')
-
-
 def car_root(x,y,angle,name,*,height_above_ground=0,**model):
     index=len(nav['cars'])
     home=world((x,y,height_above_ground+.008))
@@ -1063,101 +1041,99 @@ def car_root(x,y,angle,name,*,height_above_ground=0,**model):
 
 
 def car(x,y,angle,shade,wagon=False,*,height=0):
-    root=car_root(x,y,angle,'Estate' if wagon else 'Fastback',height_above_ground=height)
-    trim='202730'
-    alloy='C1CCCE'
-    roof=1.544 if wagon else 1.436
-    rear=-1.91 if wagon else -1.53
-    pillar=-1.53 if wagon else -.815
+    # A rounded late-nineties family saloon or estate on the shared 4.44 m parking footprint.
+    index=len(nav['cars'])
+    root=car_root(x,y,angle,'Estate' if wagon else 'Saloon',height_above_ground=height)
+    trim,tyre='1A1E24',.31
+    front,rear=(.77,1.36),(.77,-1.36)
+    number=f'{(index*37+12)%90+10}-{(index*521+300)%900+100}-{(index*13+21)%90+10}'
+    if wagon:
+        roof=[(-2.02,1.0),(-1.95,1.43),(-1.87,1.468),(-1.4,1.478),(-.6,1.476),(0,1.466),
+              (.24,1.445),(.4,1.405),(1.08,.895)]
+        panes=[[(-.04,.95),(.92,.915),(.38,1.33),(.22,1.372),(-.04,1.385)],
+               [(-1.0,.985),(-.12,.952),(-.12,1.392),(-1.0,1.412)],
+               [(-1.86,1.012),(-1.08,.988),(-1.08,1.413),(-1.79,1.415),(-1.85,1.36)]]
+        deck=[(-2.02,.852,.99),(-1.8,.869,1.0),(-1.4,.876,.99)]
+        tail=[(.205,2.12),(.25,2.185),(.32,2.215),(.5,2.22),(.56,2.195),(.6,2.17),(.9,2.16),(.96,2.12)]
+    else:
+        roof=[(-1.38,.985),(-.9,1.34),(-.78,1.39),(-.5,1.424),(-.1,1.43),(.2,1.42),
+              (.38,1.392),(1.08,.895)]
+        panes=[[(-.04,.95),(.92,.915),(.36,1.33),(.2,1.362),(-.04,1.372)],
+               [(-1.1,.99),(-.12,.952),(-.12,1.372),(-.5,1.37),(-.72,1.345),(-.88,1.3)]]
+        deck=[(-1.95,.848,.975),(-1.7,.868,.985),(-1.38,.876,.985)]
+        tail=[(.205,2.12),(.25,2.185),(.32,2.215),(.5,2.22),(.56,2.2),(.6,2.18),(.86,2.17),
+              (.92,2.15),(.955,2.09)]
+    compact_cabin(root,shade,roof,panes,'estate' if wagon else 'saloon',.862)
     with moving_part(circuit,root,'body'):
-        sections=[]
-        stations=[-2.18,-2.13,-2.01,-1.789,-.94,-.48,.12,.6,.94,1.789,1.99,2.135,2.18]
-        for end in [-1,1]:
-            stations.extend(end*1.36+.389*cos(j*pi/14) for j in range(15))
-        for t in sorted(stations):
-            arch=abs(abs(t)-1.36)
-            low=.338+sqrt(max(0,.389**2-arch**2)) if arch<.39 else .185
-            corner=max(0,(abs(t)-1.79)/.39)
-            w=.917+.017*cos(t*4.55)-.155*corner**4
-            high=.947-.031*t-.101*corner**2
-            section=[(.918,low),(.981,low+.023),(1,max(.665,low+.039)),(.994,high-.099),
-                     (.944,high-.036),(.753,high-.008),(0,high)]
-            arc=[(w*k,t,h) for k,h in section]
-            sections.append(arc+[(-a,b,c) for a,b,c in arc[-2::-1]])
-        coachwork(sections,shade)
-        top=[]
-        for t,h,w in [(pillar-.075,roof-.082,.663),(pillar,roof-.035,.702),
-                      ((pillar+.37)/2,roof,.719),(.365,roof-.028,.685),(.49,roof-.085,.653)]:
-            top.append([(-w,t,h-.065),(w,t,h-.065),(w-.012,t,h-.023),(.57,t,h),
-                        (0,t,h+.012),(-.57,t,h),(.012-w,t,h-.023)])
-        coachwork(top,shade)
+        nose,boot,door=compact_body(shade,deck+[(-1.0,.879,.968),(-.3,.88,.94),(.5,.88,.916),
+                (1.08,.877,.895),(1.35,.872,.872),(1.62,.862,.84),(1.85,.846,.8)],(front,rear),tyre)
+        head,grille=car_end(1,nose,[(.205,2.1),(.23,2.16),(.29,2.2),(.36,2.215),(.46,2.218),
+                 (.52,2.205),(.56,2.19),(.62,2.19),(.69,2.175),(.74,2.12),(.775,2.02)],shade)
+        back_point,back=car_end(-1,boot,tail,shade)
+        lights=[(.4,.6,.66),(.45,.594,.69),(.52,.59,.705),(.62,.588,.712),(.72,.59,.712),
+                (.8,.596,.706),(.87,.606,.694),(.92,.618,.68),(.955,.632,.664)]
+        lamps=[(.45,.72,.85),(.56,.716,.858),(.7,.714,.862),(.82,.716,.86),(.91,.724,.852),
+               (.96,.738,.84),(.985,.755,.825)]
         for s in [-1,1]:
-            for end in [-1,1]:
-                arch=[(.931*s,1.36*end+.389*cos(a*pi/14),.338+.389*sin(a*pi/14)) for a in range(15)]
-                for a,b in zip(arch,arch[1:]):beam(a,b,.031,.028,trim if wagon else vary(shade,.68))
-                pipe((.685*s,end*1.36,.338),(.785*s,end*1.36,.338),.378,trim,sides=20)
-            box((s*.89,0,.21),(.069,1.97,.112),trim)
-            box((s*.93,0,.254),(.014,1.94,.026),alloy)
-            beam((s*.816,1.17,.887),(s*.674,.41,roof-.066),.053,.061,shade,'coachwork')
-            beam((s*.816,rear,.947),(s*.687,pillar,roof-.067),.093,.083,shade,'coachwork')
-            beam((s*.859,-.14,.898),(s*.722,-.215,roof-.064),.073,.096,trim)
-            beam((s*.862,rear,.958),(s*.863,1.163,.878),.038,.026,alloy)
-            if wagon:
-                beam((s*.841,-1.115,.941),(s*.722,-1.152,roof-.056),.07,.057,trim)
-                beam((s*.55,-1.45,roof+.031),(s*.55,.244,roof+.03),.057,.052,alloy)
-            for t in [-.87,.026]:
-                box((.935*s,t,.796),(.035,.201,.038),trim)
-                box((.957*s,t,.805),(.026,.173,.028),alloy)
-            for t in [-.923,-.14,.904]:
-                beam((s*.909,t,.282),(s*.932,t,.693),.012,.012,vary(shade,.42))
-                beam((s*.932,t,.693),(s*.868,t,.908),.012,.012,vary(shade,.42))
-            beam((s*.833,.844,.93),(s*1.01,.808,1.023),.052,.043,trim)
-            oval((s*1.014,.823,1.032),(.136,.105,.074),shade,'coachwork')
-            oval((s*1.014,.746,1.032),(.105,.031,.051),'698494')
-            beam((s*.608,1.171,.902),(s*.504,1.81,.883),.014,.012,vary(shade,.72))
-            # Swept lamps, sill reflectors and lower air inlets.
-            for t,color in [(1,'E9F9FF'),(-1,'AC1723')]:
-                beam((s*.422,t*2.192,.676),(s*.735,t*2.177,.703),.047,.143,trim)
-                beam((s*.454,t*2.216,.69),(s*.742,t*2.201,.71),.022,.065,color)
-                beam((s*.742,t*2.182,.707),(s*.887,t*2.02,.735),.046,.077,color)
-                box((s*.785,t*2.146,.668),(.059,.051,.047),'F69D32')
-            box((s*.647,2.17,.391),(.198,.059,.126),trim)
-            box((s*.647,2.207,.38),(.147,.022,.024),'F2EFD1')
-            box((s*.64,-2.182,.309),(.17,.033,.042),'C52B27')
-        box((0,2.184,.564),(.828,.049,.302),trim)
-        for j in range(4):
-            box((0,2.21,.465+j*.069),(.773,.019,.015),'808F94')
-        box((0,2.18,.284),(1.49,.064,.061),trim)
-        box((0,-2.183,.239),(1.46,.069,.131),trim)
-        box((0,-2.137,.911),(1.36,.105,.027),vary(shade,.84))
-        for t in [-1,1]:
-            box((0,t*2.214,.51),(.47,.018,.112),'F3BC36')
-            box((-.211,t*2.226,.51),(.038,.01,.101),'387DAD')
-            for j in range(7):
-                box((j*.048-.117,t*2.226,.51),(.024,.009,.057),trim)
-            oval((0,t*2.218,.73),(.061,.017,.032),alloy,n=8,levels=4)
-    with moving_part(circuit,root,'glass'):
-        cabin=[]
-        for t,w,h in [(rear,.81,.987),(pillar-.055,.696,roof-.086),(pillar,.696,roof-.05),
-                      (-.186,.708,roof-.034),(.403,.683,roof-.066),(1.176,.803,.917)]:
-            cabin.append([(-.846,t,.864-.029*t),(.846,t,.864-.029*t),(w,t,h-.016),
-                          (.56,t,h),(0,t,h+.013),(-.56,t,h),(-w,t,h-.016)])
-        coachwork(cabin,'283F4C','glazing')
+            # Black window frames, flush handles, a rubbing strip and the four door cuts.
+            for a,b in zip(panes,panes[1:]):
+                pillar=[a[0],b[1],b[2],a[-1]]
+                geo([(s*(.866-(h-.88)*.385),t,h) for t,h in pillar],[(0,1,2,3)[::s]],trim)
+            door(s,[(.955,.905),(.95,.7),(.945,.45),(.93,.33),(.88,.27),(-.93,.27)],vary(shade,.55))
+            door(s,[(-.085,.94),(-.082,.6),(-.08,.27)],vary(shade,.55))
+            door(s,[(-1.1,.972),(-1.15,.8),(-1.13,.65),(-1.05,.5),(-.99,.35),(-.96,.27)],vary(shade,.55))
+            for t in [.13,-.86]:
+                oval((s*.879,t,.79),(.014,.072,.031),trim,n=16)
+                beam((s*.892,t-.055,.79),(s*.892,t+.055,.79),.007,.012,vary(shade,1.08))
+            beam((s*.885,-.96,.52),(s*.885,.93,.52),.016,.05,'2A2E33')
+            beam((s*.888,-.96,.524),(s*.888,.93,.524),.012,.008,'A9B2B6')
+            oval((s*.872,1.79,.7),(.01,.034,.017),'ED8824',n=10)
+            beam((s*.835,-.98,.225),(s*.835,.98,.225),.05,.05,shade,'coachwork')
+            headlight(head,grille,lights,s,5)
+            grille(oval_lens(.905,.548,.045,.017),'E89A3C',.016,s)
+            for rx,rz,tint,d in [(.075,.04,'2A2E34',.006),(.06,.031,'D9E0E4',.011),(.024,.014,'F4F4EE',.016)]:
+                grille(oval_lens(.74,.31,rx,rz),tint,d,s)
+            back([(u+.01,lo-.01,hi+.01) for u,lo,hi in lamps],'2A1014',.008,s)
+            back([(.46,.733,.78),(.56,.73,.785),(.64,.73,.786)],'E8ECEC',.016,s,'coachwork')
+            back(oval_lens(.86,.4,.05,.015),'9E1C24',.012,s)
+        grille([(u,.6,.69) for u in [-.37,-.3,-.15,0,.15,.3,.37]],trim,.008)
+        for h in [.618,.642,.666]:
+            grille([(u,h,h+.009) for u in [-.35,0,.35]],'8F989D',.012)
+        grille(oval_lens(0,.646,.058,.026),'CBD1D5',.018)
+        grille(oval_lens(0,.646,.046,.019),'3A4149',.021)
+        grille([(u,.24,.345) for u in [-.56,-.4,-.2,0,.2,.4,.56]],'1C2026',.01)
+        for h in [.27,.305]:
+            grille([(u,h,h+.008) for u in [-.54,0,.54]],'33393F',.014)
+        grille([(-cos(pi*i/32),.5,.532) for i in range(33)],'2A2E34',.01)
+        israeli_plate(1,head(0,.43)[1]+.004,.43,number)
+        back([(-cos(pi*i/32),.455,.49) for i in range(33)],'2A2E34',.01)
+        back([(u,.73,.845) for u in [-.44,-.2,0,.2,.44]],'3B1519',.012)
+        back([(-.4,.864,.87),(.4,.864,.87)],vary(shade,.6),.004)
+        israeli_plate(-1,back_point(0,.66)[1]-.004,.66,number)
+        hatch_badge(back_point,'GLi',.6,.62,.07,.024,'C9CED2')
+        pipe((-.52,-2.05,.24),(-.52,-2.27,.24),.032,'3A3D42',sides=14)
+        if wagon:
+            for s in [-1,1]:
+                beam((s*.6,-1.8,1.515),(s*.6,.02,1.515),.034,.03,'2A2E33')
+                for t in [-1.8,.02]:
+                    beam((s*.6,t,1.47),(s*.6,t,1.515),.04,.06,'2A2E33')
     with moving_part(circuit,root,'tail'):
         for s in [-1,1]:
-            beam((s*.366,-2.213,.752),(s*.735,-2.207,.771),.028,.028,'F53937')
-        box((0,rear-.018,1.003),(.413,.038,.023),'F53937')
-    for side in [-1,1]:
-        for end in [-1,1]:wheel(root,side,end,6 if wagon else 5)
+            back([(u,lo,hi) for u,lo,hi in lamps if u>.68],'E41B27',.02,s,'coachwork')
+            back([(.46,.79,.85),(.56,.792,.856),(.68,.79,.86)],'C51824',.018,s,'coachwork')
+    cover=['accent','206','malaga'][index%3]
+    for s in [-1,1]:
+        road_wheel(root,s,True,front,tyre,cover,16)
+        road_wheel(root,s,False,rear,tyre,cover,16)
 
 
-def road_wheel(root,side,front,axle,radius,cover):
+def road_wheel(root,side,front,axle,radius,cover,sides=28):
     x,y,z=side*axle[0],axle[1],radius
     name=('front' if front else 'rear')+('Right' if side>0 else 'Left')
     with moving_part(circuit,root,name,(x,y,z)):
-        steps=48 if cover=='bx' else 32
+        steps=48 if cover=='bx' else sides+4
         def disc(a,b,r,color,r2=None):
-            pipe((x+a*side,y,z),(x+b*side,y,z),r,color,sides=40 if cover=='bx' else 28,end=r2)
+            pipe((x+a*side,y,z),(x+b*side,y,z),r,color,sides=40 if cover=='bx' else sides,end=r2)
         # Keep the spin pivot at the actual tyre radius, including on the smaller saloons.
         profile=[(-.076,.244),(-.079,.269),(-.064,.29),(-.051,.297),(-.03,.297),
                  (-.028,.292),(-.024,.297),(.021,.297),(.024,.292),(.027,.297),
@@ -1572,10 +1548,10 @@ def car_end(end,edge,depths,paint,angular=False):
     return point,strip
 
 
-def compact_cabin(root,paint,roofline,windows,style):
+def compact_cabin(root,paint,roofline,windows,style,waist=None):
     trim='191D23'
     square=style=='malaga'
-    waist=.787 if style=='accent' else .796
+    waist=waist or (.787 if style=='accent' else .796)
     def side(s,y,z):
         return (s*(waist-(z-.88)*.385),y,z)
     def screen(end,u,t):
@@ -1623,10 +1599,12 @@ def compact_cabin(root,paint,roofline,windows,style):
             beam(base,blade[5],.02,.018,trim)
             # Mirror boots, caps and recessed glass.
             y=roofline[-1][0]-.163
-            beam(side(s,y,.918),(.891*s,y-.046,.976),.056,.046,trim)
-            oval((s*.907,y-.044,.981),(.115,.077,.068),trim,n=16)
-            if style=='206':oval((s*.907,y-.028,1.005),(.113,.076,.051),paint,'coachwork',n=16)
-            oval((s*.907,y-.116,.983),(.097,.013,.049),'758A99',n=12)
+            arm,cap=waist+.095,waist+.111
+            beam(side(s,y,.918),(arm*s,y-.046,.976),.056,.046,trim)
+            oval((s*cap,y-.044,.981),(.115,.077,.068),trim,n=16)
+            if style!='malaga' and style!='accent':
+                oval((s*cap,y-.028,1.005),(.113,.076,.051),paint,'coachwork',n=16)
+            oval((s*cap,y-.116,.983),(.097,.013,.049),'758A99',n=12)
             for t in [.072,-.782]:
                 box((s*.344,t-.144,.782),(.47,.128,.475),'3C4045',axes=(X,Y*.985+Z*.171,Z*.985-Y*.171))
                 for dx in [-.063,.063]:
@@ -1639,7 +1617,7 @@ def compact_cabin(root,paint,roofline,windows,style):
         oval((0,y+.023,z-.084),(.104,.026,.034),trim,n=12)
         steering=[(.348+.148*cos(tau*i/18),.49+.059*sin(tau*i/18),.931+.131*sin(tau*i/18)) for i in range(19)]
         molding(steering,.024,trim)
-        if not square:
+        if not square and style!='saloon':
             diagonal=style=='accent'
             blade=[screen(-1,-.44+i*.07,.414-i*.037) if diagonal else screen(-1,-.48+i*.072,.128)
                    for i in range(-5,6)]
@@ -1916,6 +1894,196 @@ def accent1999(x,y,angle):
     for s in [-1,1]:
         road_wheel(root,s,True,front,tyre,'accent')
         road_wheel(root,s,False,rear,tyre,'accent')
+
+
+def hull_of_circles(circles,steps=40):
+    # Counterclockwise convex outline around the wheels, in the Y/Z plane.
+    pts=sorted({(round(y+r*cos(tau*i/steps),5),round(z+r*sin(tau*i/steps),5))
+                for y,z,r in circles for i in range(steps)})
+    def cross(o,a,b):
+        return (a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0])
+    lower,upper=[],[]
+    for p in pts:
+        while len(lower)>1 and cross(lower[-2],lower[-1],p)<=0:lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper)>1 and cross(upper[-2],upper[-1],p)<=0:upper.pop()
+        upper.append(p)
+    return lower[:-1]+upper[:-1]
+
+
+def track_belt(x,outline,width,thick,color,shoe):
+    n=len(outline)
+    normals=[]
+    for i in range(n):
+        (py,pz),(ny,nz)=outline[i-1],outline[(i+1)%n]
+        l=math.hypot(ny-py,nz-pz)
+        normals.append(((nz-pz)/l,-(ny-py)/l))
+    pts=[]
+    for (y,z),(oy,oz) in zip(outline,normals):
+        pts.extend([(x-width/2,y,z),(x+width/2,y,z),(x+width/2,y+oy*thick,z+oz*thick),(x-width/2,y+oy*thick,z+oz*thick)])
+    faces=[]
+    for i in range(n):
+        a,b=4*i,4*((i+1)%n)
+        faces.extend([(a+3,a+2,b+2,b+3),(a,b,b+1,a+1),(a+1,b+1,b+2,a+2),(a,a+3,b+3,b)])
+    geo(pts,faces,color)
+    # Steel grousers every 16 cm along the running surface.
+    walked,mark=0,0
+    for i in range(n):
+        (y0,z0),(y1,z1)=outline[i],outline[(i+1)%n]
+        seg=math.hypot(y1-y0,z1-z0)
+        oy,oz=normals[i]
+        while mark<walked+seg:
+            t=(mark-walked)/seg
+            c=(x,y0+(y1-y0)*t+oy*(thick+.012),z0+(z1-z0)*t+oz*(thick+.012))
+            box(c,(width*.94,.07,.026),shoe,axes=(X,V((0,(y1-y0)/seg,(z1-z0)/seg)),V((0,oy,oz))))
+            mark+=.16
+        walked+=seg
+
+
+def merkava(x,y,angle):
+    # Fictional street-loop MBT in Sinai grey: front engine, long glacis and a wedge turret set back.
+    ring,trunnion,barrel=(0,-.5,1.52),(0,.62,1.93),5.0
+    root=car_root(x,y,angle,'Merkava Mk IV',kind='tank',width=3.1,length=6.6,height=2.3,
+                  front=[1.16,2.4],rear=[1.16,-2.4],turret=list(ring[1:]),gun=list(trunnion[1:]),barrel=barrel)
+    sand,dark,track,steel='9A957C','67644F','2C2B28','56564F'
+    wheels=[-2.3,-1.38,-.46,.46,1.38,2.3]
+
+    def section(y,zb,zt,w,c=.07):
+        return [(w,y,zb),(w,y,zt-c),(w-c,y,zt),(c-w,y,zt),(-w,y,zt-c),(-w,y,zb)]
+
+    def loft(bottom,top,zb,zt,color):
+        n=len(bottom)
+        pts=[(a,b,zb) for a,b in bottom]+[(a,b,zt) for a,b in top]
+        faces=[(i,n+i,n+(i+1)%n,(i+1)%n) for i in range(n)]
+        geo(pts,faces+[tuple(range(n)),tuple(range(2*n-1,n-1,-1))],color)
+
+    with moving_part(circuit,root,'body'):
+        # Wide upper hull over the tracks, sloping down the long glacis to a low nose.
+        coachwork([section(-3.3,1.02,1.42,1.45),section(-3.22,1.0,1.5,1.48),section(.5,1.0,1.53,1.48),
+                   section(3.05,.92,1.02,1.4,.03),section(3.3,.86,.95,1.22,.03)],sand,'paint',False)
+        coachwork([section(-3.18,.5,1.02,.88,.02),section(2.72,.46,1.02,.88,.02),
+                   section(3.2,.86,.98,.88,.02)],dark,'paint',False)
+        circles=[(-3.0,.62,.28)]+[(t,.42,.34) for t in wheels]+[(2.98,.66,.28)]
+        outline=hull_of_circles(circles)
+        for s in [-1,1]:
+            track_belt(s*1.16,outline,.56,.075,track,steel)
+            for t,z,r in [circles[0],circles[-1]]:
+                pipe((s*.86,t,z),(s*1.44,t,z),r-.02,steel,sides=20)
+                for k in range(10):
+                    a=tau*k/10
+                    box((s*1.16,t+(r+.01)*cos(a),z+(r+.01)*sin(a)),(.2,.07,.06),track,
+                        axes=(X,V((0,-sin(a),cos(a))),V((0,cos(a),sin(a)))))
+                pipe((s*1.44,t,z),(s*1.47,t,z),.1,dark,sides=12)
+            # Bolted skirt armour: heavier plates forward, lighter ones over the rear.
+            for i,(a,b) in enumerate([(-3.15,-2.1),(-2.08,-1.03),(-1.01,.04),(.06,1.1),(1.12,2.06),(2.08,2.96)]):
+                thick=.1 if a>0 else .07
+                box((s*(1.5+thick/2),(a+b)/2,.76),(thick,b-a,.52),vary(sand,.94+.05*(i%2)))
+                for t in np.linspace(a+.11,b-.11,4):
+                    for z in [.58,.95]:
+                        oval((s*(1.5+thick+.006),t,z),(.012,.022,.022),dark,n=6,levels=3)
+            geo([(s*1.6,2.96,.5),(s*1.6,3.18,.84),(s*1.6,3.1,1.0),(s*1.6,2.96,1.02)],[(0,1,2,3)[::s]],sand)
+            box((s*1.52,-3.22,.62),(.08,.16,.6),'242422')
+            # Headlamp clusters in their guards on the glacis corners.
+            for d in [0,.16]:
+                oval((s*(1.1-d),3.06,1.06),(.06,.03,.05),'E8ECE2',n=10,levels=4)
+            beam((s*1.24,3.0,1.02),(s*1.24,3.12,1.14),.03,.03,dark)
+            beam((s*.88,3.0,1.02),(s*.88,3.12,1.14),.03,.03,dark)
+            beam((s*1.24,3.12,1.14),(s*.88,3.12,1.14),.03,.03,dark)
+            pipe((s*.6,3.26,.9),(s*.6,3.4,.9),.06,dark,sides=10)
+            box((s*1.15,-3.33,1.3),(.14,.04,.08),'8C1A1A')
+            # Side exhaust louvre and spare track links on the flank.
+            if s<0:
+                for k in range(6):
+                    beam((-1.49,-.5+k*.1,1.08),(-1.49,-.5+k*.1,1.42),.03,.05,dark)
+        # Engine deck louvres on the right of the glacis and the driver's hatch on the left.
+        for k in range(7):
+            yk=1.35+k*.19
+            zk=1.53-(yk-.5)*.205
+            beam((.2,yk,zk+.02),(1.15,yk,zk+.02),.07,.025,dark)
+        oval((-.62,1.55,1.34),(.32,.3,.05),vary(sand,.9),n=14,levels=3)
+        for d in [-.18,0,.18]:
+            box((-.62+d,1.86,1.3),(.1,.05,.08),'1F2B2E')
+        box((0,-3.31,.98),(.92,.05,.72),vary(sand,.92))
+        for z in [.74,1.2]:
+            for s in [-1,1]:
+                pipe((s*.44,-3.36,z-.07),(s*.44,-3.36,z+.07),.03,dark,sides=8)
+        for s in [-1,1]:
+            box((s*.95,-3.33,.98),(.6,.05,.5),vary(sand,.86))
+            for k in range(3):
+                box((s*.95,-3.37,.82+k*.15),(.5,.04,.09),track)
+        box((0,-3.3,.56),(2.6,.12,.1),steel)
+    with moving_part(circuit,root,'tail'):
+        for s in [-1,1]:
+            box((s*1.15,-3.36,1.3),(.1,.01,.05),'F53937')
+
+    with moving_part(circuit,root,'turret',ring):
+        cx,cy,cz=ring
+        bottom=[(0,2.15),(.62,1.7),(1.3,.35),(1.34,-1.2),(1.18,-1.92),(-1.18,-1.92),(-1.34,-1.2),(-1.3,.35),(-.62,1.7)]
+        top=[(0,1.55),(.5,1.28),(1.06,.3),(1.13,-1.15),(1.0,-1.76),(-1.0,-1.76),(-1.13,-1.15),(-1.06,.3),(-.5,1.28)]
+        loft([(a,b+cy) for a,b in bottom],[(a,b+cy) for a,b in top],cz,2.2,sand)
+        pipe((0,cy,1.44),(0,cy,1.54),1.05,dark,sides=28)
+        # Commander's cupola, loader's hatch, sights and the roof machine gun.
+        pipe((.5,cy-.45,2.2),(.5,cy-.45,2.36),.34,vary(sand,.95),sides=16)
+        oval((.5,cy-.45,2.36),(.32,.32,.05),vary(sand,.9),n=16,levels=3)
+        for k in range(6):
+            a=tau*k/6
+            box((.5+.34*cos(a),cy-.45+.34*sin(a),2.3),(.04,.08,.06),'1F2B2E',axes=(V((cos(a),sin(a),0)),V((-sin(a),cos(a),0)),Z))
+        box((.48,cy+.05,2.34),(.3,.38,.28),vary(sand,.88))
+        box((.48,cy+.25,2.38),(.24,.02,.16),'253236')
+        box((-.5,cy-.35,2.24),(.6,.7,.08),vary(sand,.92))
+        box((-.55,cy+.55,2.3),(.3,.32,.2),vary(sand,.9))
+        box((-.55,cy+.72,2.31),(.22,.02,.13),'253236')
+        beam((.5,cy-.2,2.52),(.5,cy+.55,2.52),.05,.06,'2A2B2A')
+        pipe((.5,cy+.55,2.52),(.5,cy+.95,2.52),.016,'2A2B2A',sides=6)
+        beam((.5,cy-.2,2.38),(.5,cy-.2,2.5),.04,.04,'2A2B2A')
+        # Smoke dischargers, antennas, the stowage basket and the rear ball-and-chain curtain.
+        for s in [-1,1]:
+            for k in range(3):
+                for j in range(2):
+                    p=V((s*(1.12-k*.06),cy+.4+k*.14,1.98+j*.1))
+                    pipe(p,p+V((s*.08,.14,.05)),.04,dark,sides=8)
+            pipe((s*.9,cy-1.6,2.2),(s*.9,cy-1.6,2.32),.05,dark,sides=8)
+            pipe((s*.9,cy-1.6,2.32),(s*.9,cy-1.65,4.2),.008,'2A2B2A',sides=4,end=.004)
+        for z in [1.86,2.18]:
+            molding([(-1.12,cy-1.9,z),(-1.12,cy-2.34,z),(1.12,cy-2.34,z),(1.12,cy-1.9,z)],.03,dark)
+        for t in np.linspace(-1.12,1.12,9):
+            beam((t,cy-2.34,1.86),(t,cy-2.34,2.18),.025,.025,dark)
+        box((0,cy-2.12,1.96),(2.1,.36,.16),'5E5B4B')
+
+        def curtain(rail,top):
+            for (a0,b0),(a1,b1) in zip(rail,rail[1:]):
+                seg=math.hypot(a1-a0,b1-b0)
+                for k in range(int(seg/.1)+1):
+                    p=(a0+(a1-a0)*k*.1/seg,b0+(b1-b0)*k*.1/seg)
+                    beam((*p,top),(*p,1.66),.016,.016,'3A3A36')
+                    oval((*p,1.64),(.035,.035,.035),'44443F',n=6,levels=3)
+        for s in [-1,1]:
+            rail=[(s*1.42,cy),(s*1.42,cy-1.24),(s*1.22,cy-1.94)]
+            molding([(a,b,1.99) for a,b in rail],.025,dark)
+            curtain(rail,1.99)
+        curtain([(-1.12,cy-2.36),(1.12,cy-2.36)],1.86)
+    with moving_part(circuit,root,'gun',trunnion):
+        tx,ty,tz=trunnion
+        box((0,ty+.62,tz),(.52,.5,.36),vary(sand,.9))
+        pipe((0,ty+.8,tz),(0,ty+barrel,tz),.068,steel,sides=14)
+        for a,b in [(ty+.95,ty+2.2),(ty+2.55,ty+3.5),(ty+3.95,ty+4.9)]:
+            pipe((0,a,tz),(0,b,tz),.088,vary(sand,.88),sides=14)
+        pipe((0,ty+2.2,tz),(0,ty+2.55,tz),.125,vary(sand,.84),sides=14)
+        pipe((0,ty+barrel-.02,tz),(0,ty+barrel,tz),.078,'1D1D1B',sides=14)
+        box((0,ty+barrel-.08,tz+.1),(.06,.08,.06),dark)
+    for s in [-1,1]:
+        for i,t in enumerate(wheels):
+            name=('left' if s<0 else 'right')+f'Wheel{i+1}'
+            with moving_part(circuit,root,name,(s*1.16,t,.42)):
+                for d in [-.15,.15]:
+                    a,b=s*1.16+d-.07,s*1.16+d+.07
+                    pipe((a,t,.42),(b,t,.42),.34,'262624',sides=22)
+                    pipe((min(a,b)-.004,t,.42),(max(a,b)+.004,t,.42),.27,vary(sand,.85),sides=22)
+                    pipe((min(a,b)-.01,t,.42),(max(a,b)+.01,t,.42),.08,steel,sides=10)
+                    for k in range(8):
+                        e=tau*k/8
+                        oval((s*1.16+d+s*.078,t+.19*cos(e),.42+.19*sin(e)),(.01,.025,.025),dark,n=6,levels=3)
 
 
 def parking():
@@ -2217,6 +2385,7 @@ def street_circuit():
     for args in [(WEST-2.04,3.29,pi,'ADB9C2'),(WEST-2.04,7.62,0,'E6E8EC',True),(EAST-2.07,15,pi,'514865',True)]:
         car(*args)
     accent1999(EAST-2.07,19,0)
+    merkava(-42,29.95,pi/2)
     with part(circuit,'Line 11 / painted bus and stop'):
         city_bus()
     with part(circuit,'Skate banks / three raised shortcuts'):
@@ -3006,6 +3175,7 @@ views={
     'school':('27  |  Kindergarten and green gate',(-32,4.8,1.64),(-24,12.52,2.24),24),
     'shop':('28  |  Vehicle entry and computer shop',(43.64,-23.37,1.67),(48.79,-20.37,2.56),26),
     'row':('29  |  Homes along the garden',(-38,48,64),(-9,-5,4.5),24),
+    'tank':('30  |  Merkava on the citrus market',(-36.6,26.1,3.1),(-42,29.95,1.3),30),
 }
 
 

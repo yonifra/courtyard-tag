@@ -860,7 +860,7 @@ test('touch players steer pulses without giving up the movement pad', {timeout:1
 // @dependency: full-system
 // @complexity: high
 // ROI: 9
-test('touch driving swaps pulse for a working brake and restores walking on exit',{timeout:90000},async t=>{
+test('touch driving adds a brake beside the pulse and restores walking on exit',{timeout:90000},async t=>{
   const p=await participant(t,'touch-car',{touch:true});
   try {
     await p.open(await startPackage(t));
@@ -895,7 +895,8 @@ test('touch driving swaps pulse for a working brake and restores walking on exit
     const index=p.state.players[0].car,car=()=>p.state.cars[index],heading=car().yaw;
     await p.button('Brake').waitFor();
     await p.page.getByText('1985 Citroën BX',{exact:true}).waitFor({timeout:4000});
-    assert.equal(await p.button('Pulse').count(),0);
+    await p.button('Pulse').waitFor();
+    assert.equal(await p.button('Jump').count(),0);
     const brake=await p.button('Brake').boundingBox();
     await dispatch('touchStart',left);
     await p.reached(()=>car().speed>5 && car().yaw>heading+.02);

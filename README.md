@@ -38,7 +38,8 @@ The park is based on neighborhood photos and a hand-drawn plan. The shortcuts ar
 
 - **On foot:** Move with **WASD**, sprint with **Shift**, jump with **Space** and look with the mouse or arrow keys. Crouch with **X** or crawl with **V** to get behind cover.
 - **Light tag:** Press **E** to draw, **click** or press **F** to fire, and hold **right-click** or **Z** to focus. Walk over gear, then select a slot with **1–5**.
-- **Getting around:** Press **Q** near a lift or car. At the wheel, use **W/S** to accelerate or reverse, **A/D** to steer and **Space** to brake.
+- **Getting around:** Press **Q** near a lift or car. At the wheel, use **W/S** to accelerate or reverse, **A/D** to steer and **Space** to brake. Hold **Space** while steering at speed for a handbrake drift. Aim with the mouse and **click** to shoot out of the window.
+- **Tank:** A Merkava waits on the citrus market street. It pivots on its tracks, its turret follows your aim and its 120 mm shells wreck cars. Only bazooka missiles hurt it, and it takes five.
 - **On touchscreens:** Push the left pad farther to sprint, swipe to look, and hold and drag the gold button to aim and fire.
 - **Graphics:** Desktop GPUs start on High, with reflections, soft shadows, haze and motion blur. Phones, tablets and software renderers start on Low. Switch levels with **Graphics** under Controls or in the pause menu.
 

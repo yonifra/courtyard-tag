@@ -7,7 +7,8 @@ import WebSocket from 'ws';
 import ground from './.build/ground.json' with {type:'json'};
 import {gameServer} from './rooms.mjs';
 import {levelFrom, addPlayer, emptyInput, move, createWorld, elevation, target, tick, STEP, PROTOCOL, BLASTER_SLOTS,
-  doorAt, markerVisible, restart, snapshot, VERSUS_GOAL, flying, BIRD_FLIGHT, RUN_SPEED, TARGET_COUNT, viewpoint} from './world.mjs';
+  doorAt, markerVisible, restart, snapshot, VERSUS_GOAL, flying, BIRD_FLIGHT, RUN_SPEED, TARGET_COUNT, viewpoint,
+  BLASTERS, CAR_HP, MAX_HEALTH, SHELL, TANK_HP, validInput} from './world.mjs';
 import {pigeonPose} from './motion.mjs';
 
 const level=levelFrom(ground);
@@ -392,7 +393,7 @@ test('driving respects occupied seats, solid scenery, parked cars and people on 
     assert.equal(p.car,0);
     assert.equal(q.car,-1);
     Object.assign(q,{x:7,y:obstacle==='player'?-39:-42,z:0});
-    Object.assign(i,{forward:1,draw:true,fire:true,focus:true});
+    Object.assign(i,{forward:1});
     for(let k=0;k<140;k++)assert.deepEqual(tick(w,inputs),[]);
     assert.ok(p.x>2 && p.x<=(obstacle==='car'?2.7:4.85),`${obstacle} collision at ${p.x}`);
     assert.equal(q.x,7);
@@ -605,6 +606,189 @@ test('vehicle bursts respect cover, zones and team rules',()=>{
     restart(w);
     assert.ok(w.cars[0].hp>0);
   }
+});
+
+const tankModel=ground.cars.find(c=>c[3]?.kind==='tank')?.[3];
+
+// AC: Drivers can shoot their current blaster and aim across their heading; their own car never absorbs the shot.
+// Behavior: Shoot a parked car ahead through the bonnet line → swing the aim sideways → knock out a rival.
+// @category: core-functionality
+// @dependency: shared simulation, vehicle collision
+// @complexity: medium
+// ROI: 10
+test('drivers shoot from the seat and aim across their heading without hitting their own car',()=>{
+  assert.ok(validInput({...emptyInput(),aim:-3}));
+  assert.ok(!validInput({...emptyInput(),aim:4}));
+  const {aim:_,...legacy}=emptyInput();
+  assert.ok(!validInput(legacy),'Protocol 11 input carries the vehicle aim');
+  const road=levelFrom({...ground,blocks:[],surfaces:[],cars:[[0,-39,Math.PI/2],[7.6,-39,Math.PI/2]]});
+  const w=createWorld(road,'versus'),p=addPlayer(w,'a','A'),q=addPlayer(w,'b','B');
+  for(const person of [p,q])Object.assign(person,{zone:'park',z:0,viewZ:0});
+  Object.assign(p,{x:0,y:-37.4});
+  Object.assign(q,{x:-3,y:-24});
+  const input={...emptyInput(),use:true},inputs=new Map([[p.id,input]]);
+  tick(w,inputs);
+  assert.equal(p.car,0);
+  Object.assign(input,{use:false,pitch:-.2});
+  tick(w,inputs);
+  const ahead=target(w,p);
+  assert.equal(ahead.kind,'car');
+  assert.equal(ahead.id,1);
+  input.fire=true;
+  const events=[];
+  for(let k=0;k<90 && w.cars[1].hp;k++)events.push(...tick(w,inputs));
+  assert.equal(w.cars[1].hp,0);
+  assert.equal(w.cars[0].hp,CAR_HP);
+  assert.equal(p.ammo,BLASTERS.pulse.capacity-6);
+  assert.ok(events.some(e=>e.type==='pulse' && e.player===p.id && e.kind==='car'));
+  Object.assign(input,{fire:false,aim:Math.atan2(-3,15)-Math.PI/2,pitch:-.05});
+  tick(w,inputs);
+  assert.equal(p.heading,w.cars[0].yaw);
+  assert.ok(Math.abs(p.yaw-w.cars[0].yaw-input.aim)<1e-9);
+  assert.equal(target(w,p).kind,'player');
+  input.fire=true;
+  for(let k=0;k<45 && !q.respawnAt;k++)tick(w,inputs);
+  assert.ok(q.respawnAt>0);
+  assert.equal(p.tags,1);
+  assert.equal(p.car,0);
+});
+
+function tankDuel(mode='versus',extra=[]) {
+  assert.ok(tankModel,'The street loop should park a tank');
+  const road=levelFrom({...ground,blocks:[],surfaces:[],cars:[[0,-39,Math.PI/2,tankModel],...extra]});
+  const w=createWorld(road,mode),driver=addPlayer(w,'tank','Tank');
+  Object.assign(driver,{zone:'park',x:0,y:-37.05,z:0,viewZ:0});
+  const input={...emptyInput(),use:true},inputs=new Map([[driver.id,input]]);
+  tick(w,inputs);
+  assert.equal(driver.car,0);
+  return {w,driver,input,inputs,tank:w.cars[0]};
+}
+
+// AC: The tank is super tough: five bazooka missiles destroy it and nothing else damages it or its crew.
+// Behavior: Hammer it with pulses → fire four missiles → crew is safe → the fifth wrecks the tank.
+// @category: core-functionality
+// @dependency: shared simulation, vehicle damage
+// @complexity: high
+// ROI: 10
+test('the tank shrugs off pulses and needs exactly five bazooka missiles',()=>{
+  const {w,driver,inputs,tank}=tankDuel();
+  assert.equal(tank.hp,TANK_HP);
+  assert.equal(TANK_HP,5*BLASTERS.bazooka.damage);
+  const p=addPlayer(w,'a','Shooter');
+  Object.assign(p,{zone:'park',x:-16,y:-39,z:0,viewZ:0});
+  const aim={...emptyInput(Math.PI/2,-.03),draw:true,fire:true};
+  inputs.set(p.id,aim);
+  const events=[];
+  for(let k=0;k<70;k++)events.push(...tick(w,inputs));
+  assert.ok(p.ammo<BLASTERS.pulse.capacity);
+  assert.equal(tank.hp,TANK_HP);
+  assert.equal(driver.health,MAX_HEALTH);
+  assert.ok(events.some(e=>e.type==='notice' && e.player===p.id && /bazooka/.test(e.message)));
+  Object.assign(p,{blaster:'bazooka',ammo:5,cooldown:0,slowCycle:0});
+  let hits=0;
+  for(let k=0;k<60*12 && tank.hp;k++) {
+    const before=tank.hp;
+    events.push(...tick(w,inputs));
+    if(tank.hp<before) {
+      hits++;
+      if(tank.hp)assert.ok(driver.car===0 && driver.health===MAX_HEALTH,'The crew is hurt before the breach');
+    }
+  }
+  assert.equal(hits,5);
+  assert.equal(tank.hp,0);
+  assert.equal(driver.car,-1);
+  assert.ok(driver.respawnAt>0);
+  assert.equal(p.tags,1);
+  assert.equal(events.filter(e=>e.type==='blast'&&e.source==='wreck').length,1);
+  assert.ok(tank.returnAt>w.time+15);
+});
+
+// AC: Mounted tanks fire shells that wreck cars, but only after the turret lines up and the gun reloads.
+// Behavior: Aim sideways and tap → shell waits for the traverse → car explodes → reload blocks a quick second shot.
+// @category: core-functionality
+// @dependency: shared simulation, projectiles
+// @complexity: high
+// ROI: 10
+test('the tank cannon traverses onto the aim, wrecks a car and reloads slowly',()=>{
+  const {w,input,inputs,tank}=tankDuel('coop',[[0,-25,0]]);
+  Object.assign(input,{aim:-Math.PI/2,pitch:-.15,tap:true});
+  const events=[];
+  let shotAt=-1;
+  for(let k=0;k<80 && shotAt<0;k++) {
+    events.push(...tick(w,inputs));
+    if(w.missiles.length)shotAt=k;
+  }
+  assert.ok(shotAt>40,`Fired before the turret turned (${shotAt})`);
+  assert.ok(Math.abs(tank.turret+Math.PI/2)<.07);
+  assert.equal(w.missiles[0].kind,'shell');
+  assert.ok(events.some(e=>e.type==='pulse' && e.kind==='shell'));
+  input.tap=true;
+  for(let k=0;k<100;k++)events.push(...tick(w,inputs));
+  assert.equal(events.filter(e=>e.kind==='shell').length,1,'Fired again before reloading');
+  assert.equal(w.cars[1].hp,0);
+  assert.ok(events.some(e=>e.type==='blast' && e.source==='shell'));
+  assert.equal(tank.hp,TANK_HP);
+  for(let k=0;k<SHELL.interval*60;k++)tick(w,inputs);
+  input.tap=true;
+  tick(w,inputs);
+  assert.equal(w.missiles.filter(m=>m.kind==='shell').length,1);
+});
+
+// AC: The tank is slow and cumbersome, pivots on its tracks and rolls over parked cars.
+// Behavior: Full throttle for five seconds → spin in place → crush the car in its path.
+// @category: core-functionality
+// @dependency: vehicle movement, vehicle damage
+// @complexity: medium
+// ROI: 9
+test('the tank is slow, pivots in place and crushes parked cars',()=>{
+  const {w,driver,input,inputs,tank}=tankDuel('coop',[[12,-39,Math.PI/2]]);
+  input.forward=1;
+  for(let k=0;k<5*60;k++)tick(w,inputs);
+  assert.ok(tank.speed>4.5 && tank.speed<=5.6,`Tank speed ${tank.speed}`);
+  assert.equal(w.cars[1].hp,0,'The tank should crush the parked car');
+  assert.ok(driver.x>14);
+  Object.assign(input,{forward:0,brake:true});
+  for(let k=0;k<60;k++)tick(w,inputs);
+  assert.equal(tank.speed,0);
+  const {x,y,yaw}=tank;
+  Object.assign(input,{brake:false,right:1});
+  for(let k=0;k<90;k++)tick(w,inputs);
+  assert.ok(tank.yaw-yaw>.6 && Math.hypot(tank.x-x,tank.y-y)<.01,'The tank should pivot on its tracks');
+});
+
+// AC: Cars corner within their tyre grip and the handbrake swings the tail into a recoverable slide.
+// Behavior: Full lock at speed → lateral acceleration stays bounded → handbrake turn drifts → grip recovers.
+// @category: core-functionality
+// @dependency: vehicle movement
+// @complexity: medium
+// ROI: 8
+test('cars corner within their grip and drift on the handbrake',()=>{
+  const road=levelFrom({...ground,blocks:[],surfaces:[],cars:[[-60,-39,Math.PI/2]]});
+  const run=brake=>{
+    const w=createWorld(road,'explore'),p=addPlayer(w,'a','A');
+    Object.assign(p,{zone:'park',x:-60,y:-37.4,z:0,viewZ:0});
+    const input={...emptyInput(),use:true},inputs=new Map([[p.id,input]]);
+    tick(w,inputs);
+    input.forward=1;
+    for(let k=0;k<100;k++)tick(w,inputs);
+    const car=w.cars[0],speed=car.speed,yaw=car.yaw;
+    Object.assign(input,{forward:brake?0:1,right:1,brake});
+    let drift=0,lateral=0;
+    for(let k=0;k<24;k++) {
+      const before=car.yaw;
+      tick(w,inputs);
+      lateral=Math.max(lateral,Math.abs(car.yaw-before)/STEP*car.speed);
+      drift=Math.max(drift,Math.abs(snapshot(w).cars[0].drift));
+    }
+    Object.assign(input,{brake:false,right:0,forward:1});
+    for(let k=0;k<60;k++)tick(w,inputs);
+    return {speed,turn:car.yaw-yaw,drift,lateral,after:Math.abs(snapshot(w).cars[0].drift)};
+  };
+  const grip=run(false),slide=run(true);
+  assert.ok(grip.speed>13,`Only reached ${grip.speed}`);
+  assert.ok(grip.lateral<=15.5 && grip.drift<.12,`Cornering ${grip.lateral} m/s², drift ${grip.drift}`);
+  assert.ok(slide.drift>.2 && slide.turn>grip.turn,`Handbrake drift ${slide.drift}`);
+  assert.ok(slide.after<.02,'The car should regain grip');
 });
 
 function standOnItem(w,p,kind,zone='park') {

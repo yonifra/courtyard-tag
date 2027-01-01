@@ -31,7 +31,7 @@ and build with
   npm run build && node .build/online/vercel/web.mjs
 Publish only .build/online/vercel/public. Never serve the source tree,
 .build itself, or the entire ZIP. Railway uses the matching railway/
-package, not the Vercel output. Use protocol 10 on both sides. Update the
+package, not the Vercel output. Use protocol 11 on both sides. Update the
 server and client together between games when the map or cars change:
 both builds embed ground.json for wheel contacts and collision bounds.
 
@@ -109,12 +109,17 @@ Citroën BX. Views 17-22 show the front and rear of the 1988 SEAT Málaga,
 two-door Peugeot 206 and 1999 Hyundai Accent. Views 23-27 show Building
 11, the circular playground, the raised court, the shared parking lane
 and the kindergarten entrance, respectively. Views 28 and 29 show the
-shop and the residential row from above. Add any of these keys to
+shop and the residential row from above. View 30 shows the Merkava tank
+on the citrus market street. Add any of these keys to
 the park.py options to render the corresponding view:
   market skate loop drive hatch
   malaga malaga_rear peugeot peugeot_rear accent accent_rear
-  eleven play parking lane school shop row
+  eleven play parking lane school shop row tank
 Cars use carIndex roots with local parts and wheel pivots in park.glb.
+Generic saloons and estates share the standard 4.44 m footprint. The tank
+model has kind "tank", a turret piece pivoted on the turret ring and a gun
+piece pivoted on the trunnion; view.mjs nests the gun under the turret.
+Its turret, gun and barrel fields in ground.json place the muzzle.
 Their matching spawns in ground.json use game yaw, not Blender rotation.
 An optional fourth field holds body dimensions and axle coordinates.
 Rebuild both assets together. The simulation creates moving collision
@@ -165,10 +170,14 @@ the transition depth (low) for the camera, character rig and visibility.
 After joining, clients can also send {type:"chat",text}. The server adds
 player, name and slot from the sender's seat and relays one event to the
 whole room, including the sender. Chat is not saved in snapshots.
+Drivers send aim, the view angle relative to the hull in radians (at most
+pi either way). Car drivers fire their selected blaster toward the
+reticle; a tank turret traverses toward aim and fires only once it is
+laid on it and reloaded.
 world.mjs owns hits, respawns, vehicle contacts, item availability and
 Flux pads. Pickup sites are fixed across builds of the same protocol.
 Snapshots include ammo, cooldowns, active pads and pouches, car
-condition and missile paths.
+condition, turret angles, drift and missile and shell paths.
 Clients animate each flight using the room clock. Only world.mjs resolves
 collisions and awards tags, including when someone joins mid-flight.
 The client never selects an authoritative score or player position. No

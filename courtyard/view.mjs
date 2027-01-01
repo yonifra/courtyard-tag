@@ -2,8 +2,8 @@ import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {clone} from 'three/addons/utils/SkeletonUtils.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {areaFor,available,BLASTERS,bodyZ,BOOM_RADIUS,CAR_HP,CHARACTERS,COLORS,clamp,ease,elevation,ITEM_COLORS,markerVisible,
-  missilePoint,RUN_SPEED,RUSH_TIME,TRAP_RADIUS,viewpoint,WALK_SPEED} from './world.mjs';
+import {areaFor,available,BLASTERS,bodyZ,BOOM_RADIUS,CHARACTERS,COLORS,clamp,ease,elevation,ITEM_COLORS,markerVisible,
+  missilePoint,muzzle,RUN_SPEED,RUSH_TIME,SHELL,steerAngle,TRAP_RADIUS,vehicleArmour,viewpoint,WALK_SPEED,wrapAngle} from './world.mjs';
 import {accent,bindMotion,pigeonPose} from './motion.mjs';
 import {specialists} from './specialists.mjs';
 import {detectGraphics,fallingLeaves,fine,glassPlanes,hdrSky,METALS,Mirrors,motes,patch,Post,SURFACES,surfaceMaps} from './graphics.mjs';
@@ -109,20 +109,42 @@ function placePark(scene,gltf) {
     [tint,new T.MeshPhysicalMaterial({...coated,roughness:.05,reflectivity:.8,
       transparent:true,opacity:.56,depthWrite:false,forceSinglePass:true})],
     [wheels,new T.MeshStandardMaterial({...coated,roughness:.78})]]);
+  const haze=new T.MeshBasicMaterial({color:0xd9d5cd,transparent:true,opacity:.3,depthWrite:false});
+  const puffs=[],skid=new T.InstancedMesh(orb,haze,72),puffMatrix=new T.Matrix4();
+  skid.frustumCulled=false;skid.count=0;
+  park.add(skid);
+  let clock=0;
   const cars=vehicles.map(root=>{
-    const tires=[],tail=new T.MeshBasicMaterial({vertexColors:true});
-    for(const part of root.children) {
+    const tires=[],radius={},pivots={},tail=new T.MeshBasicMaterial({vertexColors:true});
+    // Springs: the coachwork, turret and gun lean on the wheels, which stay planted.
+    const sprung=new T.Group();
+    root.add(sprung);
+    for(const part of [...root.children]) {
       const name=part.userData.piece;
+      if(!name)continue;
       if(name==='tail')part.material=tail;
       else if(name==='glass')part.material=part.material.name.endsWith('tinted glass')?tint:glass;
-      else if(name==='body')part.material=part.material.name.endsWith('coachwork')?enamel:wheels;
+      else if(name==='body'||name==='turret'||name==='gun')part.material=part.material.name.endsWith('coachwork')?enamel:wheels;
       else {
-        tires.push({part,front:name.startsWith('front')});
+        part.geometry.computeBoundingBox();
+        const {min,max}=part.geometry.boundingBox;
+        radius[name]=Math.max(radius[name]??0,(max.y-min.y)/2);
+        tires.push({part,name,front:name.startsWith('front'),side:name.startsWith('left')?1:name.startsWith('right')?-1:0});
         part.material=wheels;
       }
       part.receiveShadow=true;
       if(upgrade.has(part.material))props.push({part,low:part.material,high:upgrade.get(part.material)});
+      if(name==='turret'||name==='gun') {
+        if(!pivots[name]) {
+          pivots[name]=new T.Group();
+          pivots[name].position.copy(part.position);
+          sprung.add(pivots[name]);
+        }
+        pivots[name].attach(part);
+      } else if(!tires.some(t=>t.part===part))sprung.attach(part);
     }
+    const {turret,gun}=pivots;
+    if(turret&&gun)turret.attach(gun);
     park.add(root);
     const shade=blob(root,3.15);
     shade.scale.y=6.1;shade.position.y=.025;shade.material.opacity=.93;
@@ -130,15 +152,37 @@ function placePark(scene,gltf) {
     const soot=new T.MeshBasicMaterial({color:0x363536,transparent:true,opacity:.46,depthWrite:false});
     for(let i=0;i<3;i++)mesh(smoke,orb,soot);
     root.add(smoke);
-    return {root,tires,tail,smoke};
+    return {root,sprung,tires,radius,tail,smoke,shade,turret,gun,rest:gun?.position.clone(),
+      fitted:false,last:null,pitch:0,roll:0,twist:0,brake:.42,elevation:0,kick:9,puff:0};
   });
-  function placeCars(world) {
+  function emitPuff(x,y,z) {
+    puffs.push({x,y,z,born:clock,spin:Math.random()*6});
+    if(puffs.length>skid.instanceMatrix.count)puffs.shift();
+  }
+  function placeCars(world,dt=1/60) {
     if(!park.visible)return;
+    const step=clamp(dt,1e-3,.1),settle=1-Math.exp(-step*7);
+    clock+=step;
     for(const [id,car] of world.cars.entries()) {
-      const {root,tires,tail,smoke}=cars[id];
+      const rig=cars[id],{root,sprung,tires,radius,tail,smoke,turret,gun}=rig;
+      const {model}=car,tank=model.kind==='tank',length=model.length??4.44;
+      if(!rig.fitted) {
+        rig.fitted=true;
+        rig.shade.scale.set(3.15*(model.width??1.9)/1.9,6.1*length/4.44,1);
+        smoke.scale.setScalar(length/4.44);
+      }
       root.visible=car.hp>0;
-      if(!root.visible)continue;
-      smoke.visible=car.hp<=CAR_HP/2;
+      if(!root.visible){rig.last=null;continue;}
+      const last=rig.last??{speed:car.speed,yaw:car.yaw},turn=wrapAngle(car.yaw-last.yaw);
+      const accel=clamp((car.speed-last.speed)/step,-30,30),yawRate=turn/step;
+      rig.last={speed:car.speed,yaw:car.yaw};
+      rig.twist+=turn*model.front[0];
+      // Squat under power, dive under braking and roll out of the corner; a tank barely moves on its torsion bars.
+      const stiff=tank?.45:1;
+      rig.pitch+=(clamp(accel*.0042,-.055,.045)*stiff-rig.pitch)*settle;
+      rig.roll+=(clamp(car.speed*yawRate*.0052,-.065,.065)*stiff-rig.roll)*settle;
+      sprung.rotation.set(rig.pitch,0,rig.roll);
+      smoke.visible=car.hp<=vehicleArmour(model)/2;
       if(smoke.visible)smoke.children.forEach((puff,j)=>{
         const t=(world.time*1.12+j/3)%1;
         puff.position.set(.26*t,.84+t*.86,-1.45+t*.38);
@@ -146,11 +190,46 @@ function placePark(scene,gltf) {
       });
       root.position.set(car.x,car.z+.008,-car.y);
       root.rotation.set(car.tilt,-car.yaw,car.bank,'YXZ');
-      for(const {part,front} of tires)
-        part.rotation.set(-car.travel/part.position.y,front?-car.steer*.475:0,0,'YXZ');
-      const occupied=world.players.some(p=>p.car===id);
-      tail.color.setScalar(occupied?(Math.abs(car.speed)<.3?2.4:1):.42);
+      const lock=steerAngle(car);
+      for(const {part,name,front,side} of tires)
+        part.rotation.set(-(car.travel+side*rig.twist)/radius[name],front?-lock:0,0,'YXZ');
+      const driver=world.players.find(p=>p.car===id);
+      if(turret) {
+        turret.rotation.y=-car.turret;
+        rig.elevation+=((driver?muzzle(car,driver.pitch).elevation:0)-rig.elevation)*(1-Math.exp(-step*6));
+        rig.kick+=step;
+        if(gun) {
+          gun.rotation.x=rig.elevation;
+          gun.position.copy(rig.rest);
+          gun.position.z+=rig.kick<1.5?.55*Math.exp(-rig.kick*5):0;
+        }
+      }
+      const forward=Math.sign(car.speed),braking=!!driver&&(Math.abs(car.speed)<.3||accel*forward<-4);
+      rig.brake+=((braking?2.4:driver?1:.42)-rig.brake)*Math.min(1,step*14);
+      tail.color.setScalar(rig.brake);
+      // Tyre smoke from the rear wheels in a handbrake slide or a hard stop.
+      const drift=wrapAngle(car.yaw-car.course);
+      if(!tank && Math.abs(car.speed)>3 && (Math.abs(drift)>.16||accel*forward<-20)) {
+        rig.puff+=step*26;
+        const fx=sin(car.yaw),fy=cos(car.yaw),[track,axle]=model.rear;
+        while(rig.puff>=1) {
+          rig.puff--;
+          for(const s of [-1,1])emitPuff(car.x+fx*axle+fy*s*track,car.y+fy*axle-fx*s*track,car.z+.18);
+        }
+      } else rig.puff=0;
     }
+    while(puffs.length && clock-puffs[0].born>1.3)puffs.shift();
+    skid.count=puffs.length;
+    puffs.forEach((p,i)=>{
+      const age=clock-p.born,size=(.22+.95*age)*(1-ease((age-.75)/.55));
+      puffMatrix.makeScale(size,size*.8,size);
+      puffMatrix.setPosition(p.x+.3*sin(p.spin)*age,p.z+.45*age,-p.y-.3*cos(p.spin)*age);
+      skid.setMatrixAt(i,puffMatrix);
+    });
+    skid.instanceMatrix.needsUpdate=true;
+  }
+  function recoil(id) {
+    if(cars[id])cars[id].kick=0;
   }
   let location='';
   function select(zone) {
@@ -184,7 +263,7 @@ function placePark(scene,gltf) {
   function refine(high) {
     for(const p of props)p.part.material=high?p.high:p.low;
   }
-  return {select,fly,placeCars,refine,looks,canopies};
+  return {select,fly,placeCars,recoil,refine,looks,canopies};
 }
 
 function markerTexture() {
@@ -387,9 +466,12 @@ function supplies(scene,level) {
 }
 
 function missileView(scene) {
-  const root=specialists.missile.clone();
+  const root=new T.Group(),rocket=specialists.missile.clone();
+  root.add(rocket);
   const flame=piece(root,orb,glow(0xffb14f),[0,0,-.39],[.061,.061,.18]);
-  piece(root,orb,glow(0xfff7d1),[0,0,-.31],[.068,.068,.09]);
+  const core=piece(root,orb,glow(0xfff7d1),[0,0,-.31],[.068,.068,.09]);
+  // A 120 mm round is only visible as its hot tracer streak.
+  const tracer=piece(root,orb,glow(0xffd98a),[0,0,-.2],[.07,.07,.75]);
   const haze=new T.MeshBasicMaterial({color:0xa9a599,transparent:true,opacity:.29,depthWrite:false});
   const trail=new T.InstancedMesh(new T.IcosahedronGeometry(1,0),haze,12);
   trail.frustumCulled=false;
@@ -397,15 +479,17 @@ function missileView(scene) {
   root.add(trail);
   scene.add(root);
   return {root,update(m,time,reduced) {
-    const age=Math.max(0,time-m.start);
-    const travel=BLASTERS.bazooka.speed*age;
-    root.visible=travel>.95;
+    const age=Math.max(0,time-m.start),shell=m.kind==='shell';
+    const travel=(shell?SHELL.speed:BLASTERS.bazooka.speed)*age;
+    root.visible=travel>(shell?.3:.95);
     if(!root.visible)return;
+    rocket.visible=flame.visible=core.visible=!shell;
+    tracer.visible=shell;
     root.position.copy(vec(...missilePoint(m,time)));
     root.quaternion.setFromUnitVectors(Z,vec(...m.dir).normalize());
     flame.scale.z=reduced?.15:.2+.05*sin(age*37);
     const length=Math.min(3.8,travel-1.5);
-    trail.visible=!reduced && length>0;
+    trail.visible=!shell && !reduced && length>0;
     if(!trail.visible)return;
     for(let i=0;i<trail.count;i++) {
       const t=(i+(age*13)%1)/trail.count;
@@ -842,10 +926,21 @@ export async function makeView(canvas,map,progress,hosted) {
       current.repaint(p,world,hide,distance,me);
     }
     for (const {event,who} of queued) {
+      if(event.zone!==me.zone || event.round!==world.round)continue;
+      if(event.kind==='shell') {
+        const car=who.car>=0?world.cars[who.car]:null;
+        if(!car)continue;
+        scenery.recoil(who.car);
+        blast({zone:event.zone,end:muzzle(car,who.pitch).origin,radius:1.7});
+        continue;
+      }
       if(event.kind==='missile' || (event.player===me.id&&optic>.25))continue;
       const a=actors.get(event.player);
-      if(a && event.zone===me.zone && event.round===world.round)
-        launch(event,BLASTERS[event.blaster].color??COLORS[who.slot],a.tip(event.blaster));
+      if(!a)continue;
+      // Drivers shoot through the open window on the side they're aiming at.
+      const car=who.car>=0?world.cars[who.car]:null;
+      const from=car?vec(who.x+.7*sin(who.yaw),who.y+.7*cos(who.yaw),car.z+.86*(car.model.height??1.54)):a.tip(event.blaster);
+      launch(event,BLASTERS[event.blaster].color??COLORS[who.slot],from);
     }
     queued.length=0;
     missiles.forEach(m=>{m.root.visible=false;});
@@ -879,7 +974,7 @@ export async function makeView(canvas,map,progress,hosted) {
       obj.locator.position.y=.71+.056*sin(world.time*3.7);
       groundShadow(obj.ground,world.level,bot.x,bot.y);
     }
-    scenery.placeCars(world);
+    scenery.placeCars(world,dt);
     scenery.fly(world);
     drawSupplies(world,me,home,reduced.matches);
     effects(dt,me.zone);

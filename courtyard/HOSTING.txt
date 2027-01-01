@@ -119,8 +119,15 @@ blue two-door Peugeot 206 at the west end of Skate Lane and the grey
 
 White cars on the radar are free. Walk up to one and press Q or tap
 Drive car. W accelerates, S reverses, A/D steer and
-Space brakes. On touch, use the pad to drive and steer, pull back to
+Space brakes. Hold Space while steering hard above about 20 km/h to lock
+the rear wheels and drift; release it to regain grip. At speed the front
+wheels turn less and the tyres only hold so much, so brake before tight
+corners. On touch, use the pad to drive and steer, pull back to
 reverse, and hold Brake to stop. Look around with the mouse or a swipe.
+You can shoot from the driver's seat with the selected blaster: aim with
+the mouse or a swipe and click, press F or tap the gold button. Your own
+car never blocks the shot, and the view stays where you aimed for a few
+seconds before it swings back behind the car.
 Press Q or tap Exit car to park and step out. Drive through bushes and
 over the grassy hill, low stones, curbs, paths and skate banks.
 Cars stop for Co-op teammates and shielded players. You can tag hovering
@@ -132,7 +139,18 @@ At half health they smoke; at zero they explode and disappear. The
 burst can tag nearby opponents or bots, but not teammates. A replacement
 returns after 12 seconds once the original parking space is clear.
 Anyone in the room can take a parked car, but only one person can drive
-it at a time. Step out to light-tag. Rematches reset all parking spots.
+it at a time. Rematches reset all parking spots.
+
+A Merkava Mk IV tank (the sand-coloured block with a barrel on the radar) is
+parked on the street by the citrus market. It is slow, tops out around
+20 km/h and pivots in place on its tracks with A/D. The turret follows
+your mouse or swipe. Click, press F or tap the gold button to fire a
+120 mm shell; it leaves once the turret is laid on the reticle and then
+takes 2.7 seconds to reload (the Cannon meter fills). A shell wrecks a
+car outright and its burst can tag bots or rivals. A moving tank crushes
+parked cars in its way. Pulses, rifles, ChasquiBooms and shells don't
+hurt it. It takes five bazooka missiles to destroy it, and its crew is
+safe until the fifth. A destroyed tank returns after 20 seconds.
 
 In solo and Co-op, tag any 10 of the 16 floating bots. Gold dots on the
 radar are untagged bots. Pigeons fly and land but do not count toward the goal.

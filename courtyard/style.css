@@ -316,6 +316,7 @@ dt{color:#bdcfc6}
   #trap:not([hidden])+#toss{bottom:calc(var(--bottom) + var(--pulse) + 120px)}
   #use{bottom:32%;padding:0 10px;font-size:13px}
   #hud.driving #use{right:var(--right);bottom:calc(var(--bottom) + var(--pulse) + 12px);min-height:44px}
+  #hud.driving #fire{right:calc(var(--right) + var(--pulse) + 12px);bottom:calc(var(--bottom) + 6px);width:68px;height:68px;font-size:24px}
   kbd,#tip,#invite span,#chat span{display:none}
   #radar{left:calc(var(--left) + 12px);bottom:calc(var(--bottom) + 126px);width:84px;height:84px}
   .mission{padding:8px 10px;gap:8px}
